@@ -101,6 +101,8 @@ class PartPrintReport:
   watertight: bool
   warnings: List[str]
   filament_type: str = DEFAULT_FILAMENT_NAME
+  part_id: Optional[str] = None
+  stamped: bool = False
 
 
 def _read_binary_stl_arrays(
@@ -410,6 +412,9 @@ def analyze_part_printability(
     preferred_rotation_xyz_deg: Optional[Tuple[float, float, float]] = None,
     compensate_shrinkage: bool = False,
     filament_type: Optional[str] = None,
+    part_id: Optional[str] = None,
+    stamped: bool = False,
+    ignore_z0_pocket: Optional[Tuple[float, float, float, float, float]] = None,
 ) -> PartPrintReport:
   """Export a Part to binary STL and evaluate printability, supports, mass, and print time."""
   resolved_filament_type = (
@@ -503,7 +508,13 @@ def analyze_part_printability(
       and oriented_dims_mm[2] <= eff_vol_mm[2] + VOLUME_FIT_EPS_MM
   )
 
-  metrics = compute_mesh_print_metrics(v0, v1, v2, max_overhang_deg=eff_oh_deg)
+  metrics = compute_mesh_print_metrics(
+      v0,
+      v1,
+      v2,
+      max_overhang_deg=eff_oh_deg,
+      ignore_z0_pocket=ignore_z0_pocket,
+  )
   support_rec = _recommend_supports(
       v0=v0,
       v1=v1,
@@ -607,4 +618,6 @@ def analyze_part_printability(
       watertight=watertight,
       warnings=warnings_list,
       filament_type=resolved_filament_type,
+      part_id=part_id,
+      stamped=bool(stamped),
   )

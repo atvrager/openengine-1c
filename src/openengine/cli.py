@@ -1843,6 +1843,16 @@ def print_kit(
         "--verify-kinematics/--skip-kinematics",
         help="Run multi-angle (0/90/180/270 deg) B-Rep collision checks",
     ),
+    stamp_ids: bool = typer.Option(
+        True,
+        "--stamp-ids/--no-stamp-ids",
+        help="Deboss 2-digit part IDs (01-33) onto each part's Z=0 build-plate face",
+    ),
+    assembly_manual: bool = typer.Option(
+        True,
+        "--assembly-manual/--no-assembly-manual",
+        help="Generate IKEA-style monochrome pictorial PDF manual (assembly_manual.pdf)",
+    ),
     output_dir: str = typer.Option("outputs/print_kit", "--output-dir", help="Directory for exported STLs, manifest, and guide"),
 ):
   """Generate 3D-printable snap-fit engine model kit STLs, manifest, and assembly guide."""
@@ -1883,6 +1893,8 @@ def print_kit(
       output_dir=output_dir,
       export_assembled_preview=assembled_preview,
       verify_kinematics=verify_kinematics,
+      stamp_part_ids=stamp_ids,
+      export_assembly_manual=assembly_manual,
   )
 
   collisions_ok = not summary.static_collisions and not summary.kinematic_collisions
@@ -1932,6 +1944,8 @@ def print_kit(
   )
   summary_table.add_row("Clearance & Snap Audits", f"{sum(1 for i in summary.fitment_checks if i.is_valid)}/{len(summary.fitment_checks)} passed ({_status_badge(fitment_ok and snaps_ok)})")
   summary_table.add_row("STL Directory / Guide / Manifest", f"{summary.stl_dir} | {summary.guide_path.name} | {summary.manifest_path.name}")
+  if summary.assembly_manual_pdf_path is not None:
+    summary_table.add_row("Assembly Manual PDF", str(summary.assembly_manual_pdf_path))
   if summary.assembled_preview_stl_path is not None:
     summary_table.add_row("Assembled Preview STL", str(summary.assembled_preview_stl_path))
   rich.print(summary_table)

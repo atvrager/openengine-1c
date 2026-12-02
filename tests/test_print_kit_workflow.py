@@ -8,14 +8,20 @@ from typer.testing import CliRunner
 from openengine.cli import app
 import openengine.printing as printing
 from openengine.printing import (
+    CANONICAL_PART_IDS,
     FILAMENT_PROFILES,
     FitmentCheckItem,
     KitPart,
+    PartStampResult,
     PrintKitConfig,
     PrintKitSummary,
     build_full_kit_assembly_parts,
     build_full_kit_parts,
+    generate_assembly_manual_pdf,
+    get_part_id,
+    orient_part_for_printing,
     run_print_kit_workflow,
+    stamp_part_id,
     verify_kit_fitment_and_collisions,
 )
 from openengine.printing.analysis import _read_binary_stl_arrays
@@ -66,6 +72,11 @@ def test_printing_package_public_exports() -> None:
       "PlatePlacement",
       "FitmentCheckItem",
       "PrintKitSummary",
+      "CANONICAL_PART_IDS",
+      "PartStampResult",
+      "get_part_id",
+      "stamp_part_id",
+      "generate_assembly_manual_pdf",
   )
   for attr in expected_attrs:
     assert hasattr(printing, attr), f"Missing export openengine.printing.{attr}"
@@ -155,6 +166,20 @@ def test_end_to_end_workflow_petg_and_pla_comparison(tmp_path: Path) -> None:
   prev_tris, prev_wt, *_ = _read_binary_stl_arrays(summary_petg.assembled_preview_stl_path)
   assert prev_wt is True and prev_tris > 10000
 
+  # Verify part ID stamping & IKEA-style assembly manual PDF
+  assert summary_petg.assembly_manual_pdf_path is not None
+  assert summary_petg.assembly_manual_pdf_path.is_file()
+  pdf_bytes = summary_petg.assembly_manual_pdf_path.read_bytes()
+  assert pdf_bytes.startswith(b"%PDF")
+  assert len(pdf_bytes) > 50_000
+
+  rep_by_name = {r.part_name: r for r in summary_petg.parts_reports}
+  assert rep_by_name["kit_crank_left"].part_id == "01"
+  assert rep_by_name["kit_crank_left"].stamped is True
+  assert rep_by_name["kit_timing_gear_idler_24t"].support_recommendation == "none"
+  assert rep_by_name["kit_valve_intake"].support_recommendation == "none"
+  assert sum(1 for r in summary_petg.parts_reports if r.stamped) >= 31
+
   # Verify fitment checks & snap safety
   fit_map = {c.joint_name: c for c in summary_petg.fitment_checks}
   assert REQUIRED_FITMENT_JOINTS.issubset(fit_map.keys())
@@ -172,7 +197,10 @@ def test_end_to_end_workflow_petg_and_pla_comparison(tmp_path: Path) -> None:
   assert manifest["verification"]["collisions_passed"] is True
   assert manifest["verification"]["fitment_all_passed"] is True
   assert manifest["verification"]["snap_all_safe"] is True
+  assert manifest["artifacts"]["assembly_manual_pdf_path"] is not None
   assert len(manifest["parts"]) == 33
+  assert manifest["parts"][0]["part_id"] == "01"
+  assert manifest["parts"][0]["stamp"]["applied"] is True
   assert manifest["coupon"] is not None
 
   # Verify Markdown Print & Assembly Guide
@@ -184,6 +212,7 @@ def test_end_to_end_workflow_petg_and_pla_comparison(tmp_path: Path) -> None:
       "Calibration Coupon Workflow",
       "tolerance_calibration_coupon.stl",
       "--clearance-bias",
+      "assembly_manual.pdf",
       "Full Per-Part Print Table",
       "Snap-Fit Mechanics & Clearance Fitment Audit",
       "Sub-Assembly 1:",
@@ -242,9 +271,11 @@ def test_cli_print_kit_command(tmp_path: Path) -> None:
   assert res_ok.exit_code == 0, res_ok.output
   assert (ok_dir / "print_kit_manifest.json").is_file()
   assert (ok_dir / "print_guide.md").is_file()
+  assert (ok_dir / "assembly_manual.pdf").is_file()
   assert len(list((ok_dir / "parts").glob("*.stl"))) == 33
   assert len(list((ok_dir / "plates").glob("plate_*.stl"))) >= 1
   assert "OpenEngine Print Kit Summary" in res_ok.output
+  assert "Assembly Manual PDF" in res_ok.output
   assert "Total Filament Mass by Type" in res_ok.output
   assert "Packed Build Plates" in res_ok.output
 
@@ -279,3 +310,57 @@ def test_cli_print_kit_command(tmp_path: Path) -> None:
   res_bad_mesh = runner.invoke(app, ["print-kit", "--mesh-quality", "blocky"])
   assert res_bad_mesh.exit_code == 1
   assert "Invalid print-kit configuration" in res_bad_mesh.output
+
+
+def test_part_id_stamping_and_support_preservation(tmp_path: Path) -> None:
+  """Verify canonical 01-33 IDs deboss cleanly onto Z=0 without triggering false supports."""
+  from openengine.printing.analysis import analyze_part_printability
+
+  cfg = PrintKitConfig(scale=0.5, filament="PETG")
+  bom = build_full_kit_parts(cfg)
+  assert len(CANONICAL_PART_IDS) == 33
+  assert get_part_id("kit_timing_gear_idler_24t_2") == CANONICAL_PART_IDS["kit_timing_gear_idler_24t"]
+
+  for name in ("kit_timing_gear_idler_24t", "kit_valve_intake", "kit_piston", "kit_rocker_shaft"):
+    kp = bom[name]
+    pid = get_part_id(name)
+    assert pid is not None
+    oriented = orient_part_for_printing(
+        kp.part,
+        name,
+        max_overhang_deg=cfg.filament_profile.max_overhang_deg,
+        print_volume_mm=cfg.print_volume_mm,
+        preferred_rotation_xyz_deg=kp.preferred_rotation_xyz_deg,
+    )
+    res = stamp_part_id(oriented.oriented_part, pid)
+    assert isinstance(res, PartStampResult)
+    assert res.applied is True, f"Expected stamp to apply for {name} ({res.reason})"
+    assert res.part.volume < oriented.oriented_part.volume
+    assert res.footprint_bbox_xy is not None
+
+    bx0, bx1, by0, by1 = res.footprint_bbox_xy
+    rep = analyze_part_printability(
+        res.part,
+        part_name=name,
+        stl_path=tmp_path / f"{name}.stl",
+        cfg=cfg,
+        part_id=pid,
+        stamped=True,
+        ignore_z0_pocket=(bx0, bx1, by0, by1, res.depth_mm + 0.08),
+    )
+    assert rep.watertight is True
+    assert rep.part_id == pid
+    assert rep.stamped is True
+    if name in ("kit_timing_gear_idler_24t", "kit_valve_intake"):
+      assert rep.support_recommendation == "none"
+
+
+def test_assembly_manual_pdf_generation(tmp_path: Path) -> None:
+  """Verify standalone IKEA-style assembly_manual.pdf generation produces a valid multi-page PDF."""
+  cfg = PrintKitConfig(scale=0.5, filament="PETG")
+  pdf_path = tmp_path / "assembly_manual.pdf"
+  out = generate_assembly_manual_pdf(cfg, pdf_path)
+  assert out.is_file()
+  raw = out.read_bytes()
+  assert raw.startswith(b"%PDF")
+  assert raw.count(b"/Type /Page\n") >= 14 or raw.count(b"/Type /Page ") >= 14 or len(raw) > 100_000

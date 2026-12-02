@@ -202,6 +202,7 @@ def compute_mesh_print_metrics(
     v1: np.ndarray,
     v2: np.ndarray,
     max_overhang_deg: float = DEFAULT_MAX_OVERHANG_DEG,
+    ignore_z0_pocket: Optional[Tuple[float, float, float, float, float]] = None,
 ) -> MeshPrintMetrics:
   """Evaluate build-plate contact area, overhang area, and CG Z relative to mesh min_z."""
   if len(v0) == 0:
@@ -229,6 +230,18 @@ def compute_mesh_print_metrics(
   clamped_deg = max(0.0, min(89.99, float(max_overhang_deg)))
   overhang_nz_limit = -math.sin(math.radians(clamped_deg)) - OVERHANG_SIN_MARGIN
   on_buildplate = tri_max_z <= BUILDPLATE_IGNORE_Z_TOL_MM
+  if ignore_z0_pocket is not None:
+    px0, px1, py0, py1, pz_max = ignore_z0_pocket
+    tri_cx = THIRD_FACTOR * (v0_v[:, 0] + v1_v[:, 0] + v2_v[:, 0])
+    tri_cy = THIRD_FACTOR * (v0_v[:, 1] + v1_v[:, 1] + v2_v[:, 1])
+    in_pocket = (
+        (tri_cx >= px0)
+        & (tri_cx <= px1)
+        & (tri_cy >= py0)
+        & (tri_cy <= py1)
+        & (tri_max_z <= pz_max)
+    )
+    on_buildplate = on_buildplate | in_pocket
   overhang_mask = (~on_buildplate) & (nz < overhang_nz_limit)
   overhang_area = float(np.sum(areas[overhang_mask]))
 

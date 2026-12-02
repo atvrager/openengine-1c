@@ -7,11 +7,13 @@ from . import (
     kit_housings,
     kit_rotating,
     kit_valvetrain,
+    manual,
     materials,
     orientation,
     packing,
     primitives,
     report,
+    stamping,
     tolerances,
 )
 from .analysis import (
@@ -45,6 +47,7 @@ from .kit_valvetrain import (
     build_kit_valvetrain_assembly_parts,
     build_kit_valvetrain_parts,
 )
+from .manual import generate_assembly_manual_pdf
 from .materials import (
     DEFAULT_FILAMENT_NAME,
     FILAMENT_PROFILES,
@@ -82,6 +85,13 @@ from .primitives import (
     make_teardrop_bore_cutter,
 )
 from .report import write_print_guide_markdown
+from .stamping import (
+    CANONICAL_PART_IDS,
+    CANONICAL_PART_ORDER,
+    PartStampResult,
+    get_part_id,
+    stamp_part_id,
+)
 from .tolerances import (
     DEFAULT_BRIM_WIDTH_MM,
     DEFAULT_MESH_QUALITY,
@@ -108,6 +118,8 @@ from .tolerances import (
 
 __all__ = [
     "BuildPlateReport",
+    "CANONICAL_PART_IDS",
+    "CANONICAL_PART_ORDER",
     "DEFAULT_BRIM_PLATE_GAP_MM",
     "DEFAULT_BRIM_WIDTH_MM",
     "DEFAULT_FILAMENT_NAME",
@@ -128,6 +140,7 @@ __all__ = [
     "MeshPrintMetrics",
     "OrientedPartResult",
     "PartPrintReport",
+    "PartStampResult",
     "PlatePackingResult",
     "PlatePlacement",
     "PrintKitConfig",
@@ -155,8 +168,10 @@ __all__ = [
     "design_cantilever_snap",
     "export_part_stl",
     "extract_part_triangles",
+    "generate_assembly_manual_pdf",
     "generate_tolerance_coupon",
     "get_filament_profile",
+    "get_part_id",
     "kit_assembly",
     "kit_housings",
     "kit_rotating",
@@ -169,6 +184,7 @@ __all__ = [
     "make_keyed_shaft_solid",
     "make_snap_pocket_cutter",
     "make_teardrop_bore_cutter",
+    "manual",
     "materials",
     "min_fin_thickness_mm",
     "min_printable_wall_mm",
@@ -185,6 +201,8 @@ __all__ = [
     "shrinkage_compensation_xyz",
     "slip_clearance_radial_mm",
     "snap_clearance_mm",
+    "stamp_part_id",
+    "stamping",
     "tolerances",
     "verify_kit_fitment_and_collisions",
     "write_print_guide_markdown",
