@@ -69,6 +69,11 @@ from openengine.printing.packing import (
     PlatePackingResult,
     pack_print_kit_plates,
 )
+from openengine.printing.stamping import (
+    PartStampResult,
+    get_part_id,
+    stamp_part_id,
+)
 from openengine.printing.tolerances import (
     KitPart,
     PrintKitConfig,
@@ -151,6 +156,7 @@ class PrintKitSummary:
   guide_path: Path
   assembled_preview_stl_path: Optional[Path]
   plate_packing: Optional[PlatePackingResult] = None
+  assembly_manual_pdf_path: Optional[Path] = None
 
 
 def compute_filament_mass_by_type_g(
@@ -719,8 +725,9 @@ def _serialize_part_report(
     rep: PartPrintReport,
     meta: Optional[KitPart],
     orient_res: Optional[OrientedPartResult],
+    stamp_res: Optional[PartStampResult] = None,
 ) -> dict[str, Any]:
-  """Convert a ``PartPrintReport`` and optional orientation metadata to JSON dict."""
+  """Convert a ``PartPrintReport`` and optional orientation/stamp metadata to JSON dict."""
   payload = asdict(rep)
   payload["stl_path"] = str(rep.stl_path)
   if meta is not None:
@@ -732,6 +739,16 @@ def _serialize_part_report(
   if orient_res is not None:
     payload["applied_rotation_xyz_deg"] = list(orient_res.rotation_xyz_deg)
     payload["orientation_rationale"] = orient_res.rationale
+  if stamp_res is not None:
+    payload["stamp"] = {
+        "part_id": stamp_res.part_id,
+        "applied": stamp_res.applied,
+        "font_size_mm": stamp_res.font_size_mm,
+        "depth_mm": stamp_res.depth_mm,
+        "center_xy_mm": list(stamp_res.center_xy_mm) if stamp_res.center_xy_mm is not None else None,
+        "angle_deg": stamp_res.angle_deg,
+        "reason": stamp_res.reason,
+    }
   return payload
 
 
@@ -767,6 +784,7 @@ def _write_kit_manifest(
     summary: PrintKitSummary,
     bom_parts: Mapping[str, KitPart],
     orient_results: Mapping[str, OrientedPartResult],
+    stamp_results: Mapping[str, PartStampResult],
 ) -> Path:
   """Write structured ``print_kit_manifest.json`` summarizing config, BOM, and checks."""
   profile = summary.filament_profile
@@ -827,6 +845,7 @@ def _write_kit_manifest(
               rep,
               bom_parts.get(rep.part_name),
               orient_results.get(rep.part_name),
+              stamp_results.get(rep.part_name),
           )
           for rep in summary.parts_reports
       ],
@@ -849,6 +868,11 @@ def _write_kit_manifest(
           ),
           "manifest_path": str(summary.manifest_path),
           "guide_path": str(summary.guide_path),
+          "assembly_manual_pdf_path": (
+              str(summary.assembly_manual_pdf_path)
+              if summary.assembly_manual_pdf_path is not None
+              else None
+          ),
           "assembled_preview_stl_path": (
               str(summary.assembled_preview_stl_path)
               if summary.assembled_preview_stl_path is not None
@@ -869,8 +893,11 @@ def run_print_kit_workflow(
     verify_kinematics: bool = True,
     linear_deflection: Optional[float] = None,
     angular_deflection: Optional[float] = None,
+    stamp_part_ids: bool = True,
+    export_assembly_manual: bool = True,
 ) -> PrintKitSummary:
   """Execute the end-to-end OpenEngine 3D-printable model kit build, audit, and export."""
+  from openengine.printing.manual import generate_assembly_manual_pdf
   from openengine.printing.report import write_print_guide_markdown
 
   out_dir = Path(output_dir)
@@ -916,6 +943,8 @@ def run_print_kit_workflow(
 
   parts_reports: list[PartPrintReport] = []
   orient_results: dict[str, OrientedPartResult] = {}
+  stamp_results: dict[str, PartStampResult] = {}
+  stamped_flags: dict[str, bool] = {}
 
   for name, kp in bom_parts.items():
     oriented = orient_part_for_printing(
@@ -926,8 +955,30 @@ def run_print_kit_workflow(
         preferred_rotation_xyz_deg=kp.preferred_rotation_xyz_deg,
     )
     orient_results[name] = oriented
+    part_id = get_part_id(name)
+    part_for_export = oriented.oriented_part
+    ignore_pocket: Optional[tuple[float, float, float, float, float]] = None
+
+    if stamp_part_ids and part_id is not None:
+      stamp_res = stamp_part_id(oriented.oriented_part, part_id)
+      stamp_results[name] = stamp_res
+      stamped_flags[name] = stamp_res.applied
+      part_for_export = stamp_res.part
+      if stamp_res.applied and stamp_res.footprint_bbox_xy is not None:
+        bx0, bx1, by0, by1 = stamp_res.footprint_bbox_xy
+        sx, sy, sz = shrink_xyz
+        ignore_pocket = (
+            bx0 * sx - 0.05,
+            bx1 * sx + 0.05,
+            by0 * sy - 0.05,
+            by1 * sy + 0.05,
+            (stamp_res.depth_mm + 0.08) * sz,
+        )
+    else:
+      stamped_flags[name] = False
+
     compensated = _reseat_min_z_zero(
-        apply_shrinkage_compensation(oriented.oriented_part, shrink_xyz)
+        apply_shrinkage_compensation(part_for_export, shrink_xyz)
     )
     stl_path = stl_dir / f"{name}.stl"
     rep = analyze_part_printability(
@@ -940,6 +991,9 @@ def run_print_kit_workflow(
         angular_deflection=eff_ang_deflection,
         orient_first=False,
         compensate_shrinkage=False,
+        part_id=part_id,
+        stamped=stamped_flags[name],
+        ignore_z0_pocket=ignore_pocket,
     )
     parts_reports.append(rep)
 
@@ -1006,6 +1060,15 @@ def run_print_kit_workflow(
 
   manifest_path = out_dir / "print_kit_manifest.json"
   guide_path = out_dir / "print_guide.md"
+  assembly_manual_pdf_path: Optional[Path] = None
+  if export_assembly_manual:
+    assembly_manual_pdf_path = generate_assembly_manual_pdf(
+        cfg=cfg,
+        output_path=out_dir / "assembly_manual.pdf",
+        bom_parts=bom_parts,
+        asm_parts=asm_0,
+        stamped_flags=stamped_flags if stamp_part_ids else None,
+    )
 
   summary = PrintKitSummary(
       config=cfg,
@@ -1028,8 +1091,14 @@ def run_print_kit_workflow(
       guide_path=guide_path,
       assembled_preview_stl_path=assembled_preview_stl_path,
       plate_packing=plate_packing,
+      assembly_manual_pdf_path=assembly_manual_pdf_path,
   )
 
-  _write_kit_manifest(summary, bom_parts=bom_parts, orient_results=orient_results)
+  _write_kit_manifest(
+      summary,
+      bom_parts=bom_parts,
+      orient_results=orient_results,
+      stamp_results=stamp_results,
+  )
   write_print_guide_markdown(summary, guide_path)
   return summary

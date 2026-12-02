@@ -73,6 +73,10 @@ def _format_header_section(summary: PrintKitSummary) -> list[str]:
     lines.append(
         f"- **Packed Build Plates:** `{len(pp.plates)}` meta-STLs in `plates/` (`{pp.total_placed_pieces}/{summary.total_printed_pieces}` pieces, mode=`{pp.group_mode}`, margin=`{pp.margin_mm:.1f} mm`, gap=`{pp.gap_mm:.1f} mm` / brim=`{pp.brim_gap_mm:.1f} mm`)"
     )
+  if summary.assembly_manual_pdf_path is not None:
+    lines.append(
+        f"- **Pictorial Assembly Manual (IKEA-Style PDF):** `{_format_rel_stl_path(summary.assembly_manual_pdf_path, summary.guide_path.parent)}`"
+    )
   if summary.assembled_preview_stl_path is not None:
     lines.append(
         f"- **Assembled Preview STL (Reference Only, Not For Printing):** `{_format_rel_stl_path(summary.assembled_preview_stl_path, summary.guide_path.parent)}`"
@@ -207,8 +211,9 @@ def _format_part_row(rep: PartPrintReport, guide_dir: Path) -> str:
   brim_str = "Yes" if rep.brim_recommended else "No"
   wt_str = "PASS" if rep.watertight else "FAIL"
   rel_path = _format_rel_stl_path(rep.stl_path, guide_dir)
+  id_cell = f"`{rep.part_id}`{'' if rep.stamped else '*'}" if rep.part_id else "—"
   return (
-      f"| `{rep.part_name}` | {rep.quantity} | `{dx:.1f} x {dy:.1f} x {dz:.1f}` | "
+      f"| {id_cell} | `{rep.part_name}` | {rep.quantity} | `{dx:.1f} x {dy:.1f} x {dz:.1f}` | "
       f"{vol_str} | {rep.overhang_pct:.2f}% | `{rep.support_recommendation}` | "
       f"{brim_str} | {wt_str} | {rep.estimated_mass_g:.1f} | "
       f"{rep.estimated_print_time_min:.1f} | `{rel_path}` |"
@@ -221,16 +226,16 @@ def _format_parts_table_section(summary: PrintKitSummary) -> list[str]:
   lines = [
       "## 3. Full Per-Part Print Table",
       "",
-      f"All `{summary.total_unique_parts}` unique engine kit STLs (`{summary.total_printed_pieces}` total pieces) are pre-oriented onto `Z = 0`:",
+      f"All `{summary.total_unique_parts}` unique engine kit STLs (`{summary.total_printed_pieces}` total pieces) are pre-oriented onto `Z = 0` with debossed 2-digit part IDs (`*` = unmarked due to thin spring wall):",
       "",
-      "| Part | Qty | Oriented Dims (mm) | Volume Fit | Overhang % | Support Rec | Brim | Watertight | Est. Mass (g) | Est. Time (min) | STL Path |",
-      "| :--- | :---: | :--- | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :--- |",
+      "| ID | Part | Qty | Oriented Dims (mm) | Volume Fit | Overhang % | Support Rec | Brim | Watertight | Est. Mass (g) | Est. Time (min) | STL Path |",
+      "| :---: | :--- | :---: | :--- | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :--- |",
   ]
   for rep in summary.parts_reports:
     lines.append(_format_part_row(rep, guide_dir))
 
   lines.append(
-      f"| **Kit Total ({summary.total_unique_parts} unique)** | **{summary.total_printed_pieces}** | — | "
+      f"| — | **Kit Total ({summary.total_unique_parts} unique)** | **{summary.total_printed_pieces}** | — | "
       f"**{'PASS' if summary.all_fit_print_volume else 'FAIL'}** | — | — | — | "
       f"**{'PASS' if summary.all_watertight else 'FAIL'}** | **{summary.total_mass_g:.1f}** | "
       f"**{summary.total_print_time_min:.1f}** | `parts/` |"
@@ -240,8 +245,8 @@ def _format_parts_table_section(summary: PrintKitSummary) -> list[str]:
         "",
         "Optional Pre-Print Calibration Coupon:",
         "",
-        "| Part | Qty | Oriented Dims (mm) | Volume Fit | Overhang % | Support Rec | Brim | Watertight | Est. Mass (g) | Est. Time (min) | STL Path |",
-        "| :--- | :---: | :--- | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :--- |",
+        "| ID | Part | Qty | Oriented Dims (mm) | Volume Fit | Overhang % | Support Rec | Brim | Watertight | Est. Mass (g) | Est. Time (min) | STL Path |",
+        "| :---: | :--- | :---: | :--- | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :--- |",
         _format_part_row(summary.coupon_report, guide_dir),
     ])
 
