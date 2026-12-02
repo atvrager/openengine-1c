@@ -1767,6 +1767,21 @@ def _parse_print_volume_mm(print_volume: str) -> tuple[float, float, float]:
   return dims  # type: ignore[return-value]
 
 
+def _parse_region_colors(raw_entries: Optional[list[str]]) -> dict[str, str]:
+  """Parse repeatable ``--region-color REGION=COLOR`` CLI overrides."""
+  colors: dict[str, str] = {}
+  if not raw_entries:
+    return colors
+  for entry in raw_entries:
+    if "=" not in entry:
+      raise ValueError(
+          f"--region-color must be formatted as 'region=Color' (e.g. 'covers=Orange'), got {entry!r}"
+      )
+    region, color = entry.split("=", 1)
+    colors[region.strip().lower()] = color.strip()
+  return colors
+
+
 @app.command(name="print-kit")
 def print_kit(
     scale: float = typer.Option(0.5, "--scale", help="Model scale factor in [0.25, 2.0]"),
@@ -1821,7 +1836,12 @@ def print_kit(
     plate_group: str = typer.Option(
         "fewest",
         "--plate-group",
-        help="Plate grouping strategy: fewest (default), slicer (support+brim), or category",
+        help="Plate grouping strategy: fewest (default), slicer (support+brim), category, region (engine-bay color plates), or stage (build-order sub-assemblies)",
+    ),
+    region_color: Optional[list[str]] = typer.Option(
+        None,
+        "--region-color",
+        help="Repeatable engine-bay region color override 'region=Color' (regions: castings, covers, rotating, valvetrain)",
     ),
     plate_margin: float = typer.Option(
         8.0,
@@ -1858,6 +1878,7 @@ def print_kit(
   """Generate 3D-printable snap-fit engine model kit STLs, manifest, and assembly guide."""
   try:
     vol_dims = _parse_print_volume_mm(print_volume)
+    parsed_region_colors = _parse_region_colors(region_color)
     cfg = PrintKitConfig(
         scale=scale,
         filament=filament,
@@ -1879,6 +1900,7 @@ def print_kit(
         plate_group_mode=plate_group,
         plate_margin_mm=plate_margin,
         plate_gap_mm=plate_gap,
+        region_colors=parsed_region_colors,
     )
   except (ValueError, KeyError) as exc:
     rich.print(f"[bold red]Invalid print-kit configuration:[/bold red] {exc}")

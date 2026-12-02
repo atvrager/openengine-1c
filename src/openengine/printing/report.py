@@ -143,8 +143,12 @@ def _format_filament_mass_rows(summary: PrintKitSummary) -> list[str]:
   rows: list[str] = []
   total_kit_g = 0.0
   total_coupon_g = 0.0
+  coupon_matched = False
   for fil_name, kit_mass_g in summary.filament_mass_by_type_g.items():
-    c_mass = coupon_mass if coupon_fil == fil_name else 0.0
+    is_coupon_match = coupon_fil == fil_name
+    if is_coupon_match:
+      coupon_matched = True
+    c_mass = coupon_mass if is_coupon_match else 0.0
     combined = kit_mass_g + c_mass
     spool_pct = (combined / STANDARD_SPOOL_MASS_G) * PCT_SCALE
     total_kit_g += kit_mass_g
@@ -152,6 +156,13 @@ def _format_filament_mass_rows(summary: PrintKitSummary) -> list[str]:
     rows.append(
         f"| `{fil_name}` | {piece_counts.get(fil_name, 0)} | {kit_mass_g:.1f} | "
         f"{c_mass:.1f} | {combined:.1f} | {spool_pct:.1f}% |"
+    )
+
+  if coupon_fil is not None and not coupon_matched and coupon_mass > 0.0:
+    total_coupon_g += coupon_mass
+    spool_pct = (coupon_mass / STANDARD_SPOOL_MASS_G) * PCT_SCALE
+    rows.append(
+        f"| `{coupon_fil}` (coupon) | 0 | 0.0 | {coupon_mass:.1f} | {coupon_mass:.1f} | {spool_pct:.1f}% |"
     )
 
   grand_total = total_kit_g + total_coupon_g

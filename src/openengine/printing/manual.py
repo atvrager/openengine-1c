@@ -695,6 +695,7 @@ def _render_cover_page(
     cfg: PrintKitConfig,
     asm_parts: Mapping[str, KitPart],
     total_pages: int,
+    part_colors: Optional[Mapping[str, str]] = None,
 ) -> None:
   """Render Page 1: IKEA-style cover with full engine CAD line-art and tool-free icons."""
   fig = plt.figure(figsize=(PAGE_WIDTH_IN, PAGE_HEIGHT_IN), facecolor="white")
@@ -723,6 +724,23 @@ def _render_cover_page(
       family="sans-serif",
       bbox=dict(boxstyle="round,pad=0.35", facecolor="white", edgecolor="black", linewidth=1.8),
   )
+
+  if part_colors:
+    seen_colors: list[str] = []
+    for k in CANONICAL_PART_ORDER:
+      c = part_colors.get(k)
+      if c and c not in seen_colors:
+        seen_colors.append(c)
+    if seen_colors:
+      fig.text(
+          0.055,
+          0.675,
+          "  ·  ".join(seen_colors),
+          fontsize=10.5,
+          fontweight="bold",
+          color="black",
+          family="sans-serif",
+      )
 
   # Full assembled engine isometric view on right half
   ax_eng = fig.add_axes([0.36, 0.06, 0.60, 0.88])
@@ -768,6 +786,7 @@ def _render_inventory_pages(
     stamped_flags: Optional[Mapping[str, bool]],
     total_pages: int,
     start_page_num: int,
+    part_colors: Optional[Mapping[str, str]] = None,
 ) -> None:
   """Render the pictorial 01-33 parts inventory grid across 2 landscape pages."""
   ordered_keys = [k for k in CANONICAL_PART_ORDER if k in bom_parts]
@@ -840,6 +859,21 @@ def _render_inventory_pages(
           fontweight="bold",
           color="black",
       )
+      if part_colors is not None:
+        color_label = part_colors.get(part_key)
+        if color_label:
+          ax.text(
+              0.93,
+              0.06,
+              color_label,
+              transform=ax.transAxes,
+              ha="right",
+              va="bottom",
+              fontsize=8.0,
+              fontweight="bold",
+              color="black",
+              family="sans-serif",
+          )
 
     if chunk_idx == len(chunks) - 1 and stamped_flags is not None:
       unmarked = [CANONICAL_PART_IDS[k] for k in ordered_keys if not stamped_flags.get(k, True)]
@@ -1002,6 +1036,7 @@ def generate_assembly_manual_pdf(
     bom_parts: Optional[Mapping[str, KitPart]] = None,
     asm_parts: Optional[Mapping[str, KitPart]] = None,
     stamped_flags: Optional[Mapping[str, bool]] = None,
+    part_colors: Optional[Mapping[str, str]] = None,
 ) -> Path:
   """Generate the IKEA-style monochrome CAD line-art PDF assembly manual at ``output_path``."""
   from openengine.printing.kit_assembly import build_full_kit_assembly_parts, build_full_kit_parts
@@ -1017,13 +1052,20 @@ def generate_assembly_manual_pdf(
   target_path.parent.mkdir(parents=True, exist_ok=True)
 
   with PdfPages(target_path) as pdf:
-    _render_cover_page(pdf, cfg=cfg, asm_parts=resolved_asm, total_pages=total_pages)
+    _render_cover_page(
+        pdf,
+        cfg=cfg,
+        asm_parts=resolved_asm,
+        total_pages=total_pages,
+        part_colors=part_colors,
+    )
     _render_inventory_pages(
         pdf,
         bom_parts=resolved_bom,
         stamped_flags=stamped_flags,
         total_pages=total_pages,
         start_page_num=2,
+        part_colors=part_colors,
     )
     for idx, step in enumerate(steps):
       _render_step_page(
