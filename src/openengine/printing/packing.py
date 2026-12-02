@@ -25,13 +25,16 @@ from openengine.printing.analysis import (
     _read_binary_stl_arrays,
 )
 from openengine.printing.orientation import VOLUME_FIT_EPS_MM
+from openengine.printing.stamping import resolve_bom_part_key
 from openengine.printing.tolerances import (
     DEFAULT_BRIM_PLATE_GAP_MM,
     DEFAULT_PLATE_GAP_MM,
     DEFAULT_PLATE_GROUP_MODE,
     DEFAULT_PLATE_MARGIN_MM,
+    DEFAULT_REGION_COLORS,
     MIN_PLATE_GAP_MM,
     MIN_PLATE_MARGIN_MM,
+    VALID_ENGINE_REGIONS,
     VALID_PLATE_GROUP_MODES,
 )
 
@@ -59,6 +62,153 @@ CATEGORY_DISPLAY_ORDER: dict[str, int] = {
     "valvetrain": 2,
     "timing_drive": 3,
 }
+ENGINE_REGION_DISPLAY_ORDER: dict[str, int] = {
+    name: idx for idx, name in enumerate(VALID_ENGINE_REGIONS)
+}
+PART_ENGINE_REGION: dict[str, str] = {
+    # Cast structural housings (Silver default)
+    "kit_crankcase_left": "castings",
+    "kit_crankcase_right": "castings",
+    "kit_cylinder_block": "castings",
+    "kit_cylinder_head": "castings",
+    "kit_cam_tower": "castings",
+    "kit_intake_carb_unit": "castings",
+    # Contrasting covers, oil pan, shroud, handle & spark plug (Red default)
+    "kit_sump_pan": "covers",
+    "kit_cam_cover": "covers",
+    "kit_right_timing_cover": "covers",
+    "kit_fan_shroud": "covers",
+    "kit_hand_crank": "covers",
+    "kit_spark_plug": "covers",
+    # Bottom-end rotating assembly (Gunmetal default)
+    "kit_crank_left": "rotating",
+    "kit_crank_right": "rotating",
+    "kit_crankpin": "rotating",
+    "kit_conrod_beam": "rotating",
+    "kit_conrod_cap": "rotating",
+    "kit_piston": "rotating",
+    "kit_wrist_pin": "rotating",
+    "kit_flywheel": "rotating",
+    # Valvetrain, timing train & main bushings (Gold default)
+    "kit_main_bushing": "valvetrain",
+    "kit_timing_gear_crank_14t": "valvetrain",
+    "kit_timing_gear_idler_24t": "valvetrain",
+    "kit_timing_gear_cam_28t": "valvetrain",
+    "kit_timing_idler_pin": "valvetrain",
+    "kit_camshaft_core": "valvetrain",
+    "kit_cam_lobes": "valvetrain",
+    "kit_rocker_shaft": "valvetrain",
+    "kit_rocker_arm": "valvetrain",
+    "kit_valve_intake": "valvetrain",
+    "kit_valve_exhaust": "valvetrain",
+    "kit_valve_spring": "valvetrain",
+    "kit_spring_retainer": "valvetrain",
+}
+BUILD_STAGE_ORDER: tuple[str, ...] = (
+    "stage1_rotating_core",
+    "stage2_crankcase_sump",
+    "stage3_top_end",
+    "stage4_cam_timing",
+    "stage5_covers_finish",
+)
+BUILD_STAGE_DISPLAY_ORDER: dict[str, int] = {
+    name: idx for idx, name in enumerate(BUILD_STAGE_ORDER)
+}
+BUILD_STAGE_LABELS: dict[str, str] = {
+    "stage1_rotating_core": "stage 1: rotating core",
+    "stage2_crankcase_sump": "stage 2: crankcase & sump",
+    "stage3_top_end": "stage 3: block, head & valves",
+    "stage4_cam_timing": "stage 4: cam tower & timing",
+    "stage5_covers_finish": "stage 5: covers, shroud & crank",
+}
+PART_BUILD_STAGE: dict[str, str] = {
+    # Stage 1 (Manual Steps 1-3)
+    "kit_crank_left": "stage1_rotating_core",
+    "kit_crank_right": "stage1_rotating_core",
+    "kit_crankpin": "stage1_rotating_core",
+    "kit_conrod_beam": "stage1_rotating_core",
+    "kit_conrod_cap": "stage1_rotating_core",
+    "kit_piston": "stage1_rotating_core",
+    "kit_wrist_pin": "stage1_rotating_core",
+    "kit_main_bushing": "stage1_rotating_core",
+    "kit_flywheel": "stage1_rotating_core",
+    # Stage 2 (Manual Step 4)
+    "kit_crankcase_left": "stage2_crankcase_sump",
+    "kit_crankcase_right": "stage2_crankcase_sump",
+    "kit_sump_pan": "stage2_crankcase_sump",
+    # Stage 3 (Manual Steps 5-7)
+    "kit_cylinder_block": "stage3_top_end",
+    "kit_cylinder_head": "stage3_top_end",
+    "kit_intake_carb_unit": "stage3_top_end",
+    "kit_spark_plug": "stage3_top_end",
+    "kit_valve_intake": "stage3_top_end",
+    "kit_valve_exhaust": "stage3_top_end",
+    "kit_valve_spring": "stage3_top_end",
+    "kit_spring_retainer": "stage3_top_end",
+    # Stage 4 (Manual Steps 8-9)
+    "kit_cam_tower": "stage4_cam_timing",
+    "kit_timing_gear_crank_14t": "stage4_cam_timing",
+    "kit_timing_gear_idler_24t": "stage4_cam_timing",
+    "kit_timing_gear_cam_28t": "stage4_cam_timing",
+    "kit_timing_idler_pin": "stage4_cam_timing",
+    "kit_camshaft_core": "stage4_cam_timing",
+    "kit_cam_lobes": "stage4_cam_timing",
+    "kit_rocker_shaft": "stage4_cam_timing",
+    "kit_rocker_arm": "stage4_cam_timing",
+    # Stage 5 (Manual Steps 10-11)
+    "kit_cam_cover": "stage5_covers_finish",
+    "kit_right_timing_cover": "stage5_covers_finish",
+    "kit_fan_shroud": "stage5_covers_finish",
+    "kit_hand_crank": "stage5_covers_finish",
+}
+
+
+def resolve_region_colors(overrides: Optional[Mapping[str, str]] = None) -> dict[str, str]:
+  """Merge user region color overrides onto ``DEFAULT_REGION_COLORS``."""
+  resolved = dict(DEFAULT_REGION_COLORS)
+  if overrides:
+    for raw_key, raw_color in overrides.items():
+      key = str(raw_key).strip().lower()
+      if key not in VALID_ENGINE_REGIONS:
+        raise ValueError(
+            f"Unknown engine region {raw_key!r}; expected one of {VALID_ENGINE_REGIONS}"
+        )
+      color = str(raw_color).strip()
+      if not color:
+        raise ValueError(f"Region color for {raw_key!r} must be non-empty")
+      resolved[key] = color
+  return resolved
+
+
+def get_part_region(part_name: str, category: Optional[str] = None) -> str:
+  """Return the visual engine-bay region for ``part_name`` (or fallback from ``category``)."""
+  bom_key = resolve_bom_part_key(part_name)
+  if bom_key in PART_ENGINE_REGION:
+    return PART_ENGINE_REGION[bom_key]
+  if category == "housings":
+    return "castings"
+  if category == "rotating":
+    return "rotating"
+  if category in ("valvetrain", "timing_drive"):
+    return "valvetrain"
+  return "castings"
+
+
+def get_part_stage(part_name: str) -> str:
+  """Return the print-as-you-build sub-assembly stage slug for ``part_name``."""
+  bom_key = resolve_bom_part_key(part_name)
+  return PART_BUILD_STAGE.get(bom_key, "stage1_rotating_core")
+
+
+def get_part_color(
+    part_name: str,
+    region_colors: Optional[Mapping[str, str]] = None,
+    category: Optional[str] = None,
+) -> str:
+  """Return the resolved color label for ``part_name`` based on its engine-bay region."""
+  palette = resolve_region_colors(region_colors)
+  region = get_part_region(part_name, category=category)
+  return palette.get(region, "Silver")
 
 
 @dataclass(frozen=True, slots=True)
@@ -586,6 +736,7 @@ def _aggregate_filament_mass_by_type(items: Sequence[_PackItem]) -> dict[str, fl
 def _build_item_groups(
     items: Sequence[_PackItem],
     group_mode: str,
+    region_colors: Optional[Mapping[str, str]] = None,
 ) -> list[tuple[str, str, list[_PackItem]]]:
   """Partition expanded items into ordered ``(group_label, file_slug, group_items)`` tuples."""
   if group_mode == "fewest":
@@ -628,6 +779,40 @@ def _build_item_groups(
     )
     return [(cat, _sanitize_slug(cat), cat_buckets[cat]) for cat in ordered_cats]
 
+  if group_mode == "region":
+    palette = resolve_region_colors(region_colors)
+    reg_buckets: dict[str, list[_PackItem]] = {}
+    for item in items:
+      reg = get_part_region(item.part_name, category=item.category)
+      reg_buckets.setdefault(reg, []).append(item)
+
+    ordered_regs = sorted(
+        reg_buckets.keys(),
+        key=lambda r: (ENGINE_REGION_DISPLAY_ORDER.get(r, 99), r),
+    )
+    out_regs: list[tuple[str, str, list[_PackItem]]] = []
+    for reg in ordered_regs:
+      color = palette.get(reg, "Silver")
+      label = f"{reg} ({color})"
+      slug = f"{_sanitize_slug(reg)}_{_sanitize_slug(color)}"
+      out_regs.append((label, slug, reg_buckets[reg]))
+    return out_regs
+
+  if group_mode == "stage":
+    stage_buckets: dict[str, list[_PackItem]] = {}
+    for item in items:
+      st = get_part_stage(item.part_name)
+      stage_buckets.setdefault(st, []).append(item)
+
+    ordered_stages = sorted(
+        stage_buckets.keys(),
+        key=lambda st: (BUILD_STAGE_DISPLAY_ORDER.get(st, 99), st),
+    )
+    return [
+        (BUILD_STAGE_LABELS.get(st, st), _sanitize_slug(st), stage_buckets[st])
+        for st in ordered_stages
+    ]
+
   raise ValueError(
       f"plate_group_mode must be one of {VALID_PLATE_GROUP_MODES}, got {group_mode!r}"
   )
@@ -643,6 +828,7 @@ def pack_print_kit_plates(
     margin_mm: float = DEFAULT_PLATE_MARGIN_MM,
     gap_mm: float = DEFAULT_PLATE_GAP_MM,
     brim_gap_mm: Optional[float] = None,
+    region_colors: Optional[Mapping[str, str]] = None,
 ) -> PlatePackingResult:
   """Pack kit part STLs onto minimal printer build plates and export merged binary meta-STLs.
 
@@ -684,6 +870,8 @@ def pack_print_kit_plates(
   plate_area_mm2 = vx * vy
   plates_dir = Path(output_dir)
   plates_dir.mkdir(parents=True, exist_ok=True)
+  for stale_plate in plates_dir.glob("plate_*.stl"):
+    stale_plate.unlink(missing_ok=True)
   categories = part_categories or {}
 
   mesh_cache: dict[Path, _LoadedStlMesh] = {}
@@ -719,7 +907,11 @@ def pack_print_kit_plates(
           )
       )
 
-  groups = _build_item_groups(expanded_items, group_mode=group_mode)
+  groups = _build_item_groups(
+      expanded_items,
+      group_mode=group_mode,
+      region_colors=region_colors,
+  )
   plate_reports: list[BuildPlateReport] = []
   all_unplaced: list[str] = []
   plate_counter = 0

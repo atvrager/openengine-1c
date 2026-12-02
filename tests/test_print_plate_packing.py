@@ -17,12 +17,19 @@ from openengine.printing import (
     DEFAULT_PLATE_GAP_MM,
     DEFAULT_PLATE_GROUP_MODE,
     DEFAULT_PLATE_MARGIN_MM,
+    DEFAULT_REGION_COLORS,
+    PART_BUILD_STAGE,
+    PART_ENGINE_REGION,
     PartPrintReport,
     PlatePackingResult,
     PrintKitConfig,
+    VALID_ENGINE_REGIONS,
     VALID_PLATE_GROUP_MODES,
     analyze_part_printability,
     compute_filament_mass_by_type_g,
+    get_part_color,
+    get_part_region,
+    get_part_stage,
     pack_print_kit_plates,
     run_print_kit_workflow,
 )
@@ -75,13 +82,22 @@ def test_print_kit_config_plate_validation() -> None:
   assert cfg.plate_group_mode == DEFAULT_PLATE_GROUP_MODE == "fewest"
   assert cfg.plate_margin_mm == DEFAULT_PLATE_MARGIN_MM == 8.0
   assert cfg.plate_gap_mm == DEFAULT_PLATE_GAP_MM == 6.0
-  assert VALID_PLATE_GROUP_MODES == ("fewest", "slicer", "category")
+  assert VALID_PLATE_GROUP_MODES == ("fewest", "slicer", "category", "region", "stage")
+  assert VALID_ENGINE_REGIONS == ("castings", "covers", "rotating", "valvetrain")
 
   cfg_slicer = PrintKitConfig(plate_group_mode=" SLICER ", plate_margin_mm=10.0, plate_gap_mm=8.0)
   assert cfg_slicer.plate_group_mode == "slicer"
 
+  cfg_region = PrintKitConfig(plate_group_mode="region", region_colors={"Covers": "Orange"})
+  assert cfg_region.plate_group_mode == "region"
+  assert cfg_region.region_colors == {"covers": "Orange"}
+
   with pytest.raises(ValueError):
     PrintKitConfig(plate_group_mode="invalid_mode")
+  with pytest.raises(ValueError):
+    PrintKitConfig(region_colors={"unknown_region": "Red"})
+  with pytest.raises(ValueError):
+    PrintKitConfig(region_colors={"covers": "   "})
   with pytest.raises(ValueError):
     PrintKitConfig(plate_margin_mm=-1.0)
   with pytest.raises(ValueError):
@@ -333,10 +349,39 @@ def test_real_kit_plate_packing_modes_and_cli_flags(tmp_path: Path) -> None:
       part_categories=part_categories,
       group_mode="category",
   )
+  res_region = pack_print_kit_plates(
+      parts_reports=summary.parts_reports,
+      output_dir=tmp_path / "real_region_plates",
+      print_volume_mm=cfg.print_volume_mm,
+      part_categories=part_categories,
+      group_mode="region",
+      region_colors={"covers": "Orange"},
+  )
+  res_stage = pack_print_kit_plates(
+      parts_reports=summary.parts_reports,
+      output_dir=tmp_path / "real_stage_plates",
+      print_volume_mm=cfg.print_volume_mm,
+      part_categories=part_categories,
+      group_mode="stage",
+  )
   assert res_slicer.total_placed_pieces == 42 and res_slicer.all_watertight is True
   assert res_cat.total_placed_pieces == 42 and res_cat.all_watertight is True
+  assert res_region.total_placed_pieces == 42 and res_region.all_watertight is True
+  assert res_stage.total_placed_pieces == 42 and res_stage.all_watertight is True
   assert len(pp.plates) <= len(res_slicer.plates)
   assert len(pp.plates) <= len(res_cat.plates)
+  assert any("covers_orange" in p.plate_name for p in res_region.plates)
+  assert any("stage1_rotating_core" in p.plate_name for p in res_stage.plates)
+
+  # Oil pan (13) and spark plug (21) contrast against surrounding castings.
+  assert get_part_region("kit_sump_pan") == "covers"
+  assert get_part_region("kit_spark_plug") == "covers"
+  assert get_part_region("kit_crankcase_left") == "castings"
+  assert get_part_region("kit_cylinder_head") == "castings"
+  assert len(PART_ENGINE_REGION) == 33
+  assert len(PART_BUILD_STAGE) == 33
+  assert get_part_color("kit_sump_pan") == DEFAULT_REGION_COLORS["covers"]
+  assert get_part_stage("kit_cam_cover") == "stage5_covers_finish"
 
   # CLI checks: --no-pack-plates skips plates/, invalid --plate-group exits 1.
   runner = CliRunner()
@@ -366,3 +411,55 @@ def test_real_kit_plate_packing_modes_and_cli_flags(tmp_path: Path) -> None:
   res_bad_grp = runner.invoke(app, ["print-kit", "--plate-group", "bogus"])
   assert res_bad_grp.exit_code == 1
   assert "Invalid print-kit configuration" in res_bad_grp.output
+
+  res_bad_color = runner.invoke(app, ["print-kit", "--region-color", "covers_missing_equals"])
+  assert res_bad_color.exit_code == 1
+  assert "Invalid print-kit configuration" in res_bad_color.output
+
+
+def test_region_color_coded_workflow_and_manual(tmp_path: Path) -> None:
+  """Verify --plate-group region tags per-spool colors in manifest, guide, plates, and PDF manual."""
+  reg_dir = tmp_path / "kit_region"
+  cfg = PrintKitConfig(
+      scale=0.5,
+      filament="PETG",
+      plate_group_mode="region",
+      region_colors={"covers": "Orange"},
+      include_coupon=False,
+      pack_plates=True,
+  )
+  summary = run_print_kit_workflow(
+      cfg,
+      output_dir=reg_dir,
+      verify_kinematics=False,
+      stamp_part_ids=False,
+      export_assembly_manual=True,
+  )
+  assert summary.plate_packing is not None
+  assert summary.plate_packing.group_mode == "region"
+  assert summary.plate_packing.total_placed_pieces == 42
+  assert summary.plate_packing.all_watertight is True
+
+  expected_spools = {"PETG (Silver)", "PETG (Orange)", "PETG (Gunmetal)", "PETG (Gold)"}
+  assert set(summary.filament_mass_by_type_g.keys()) == expected_spools
+  assert sum(summary.filament_mass_by_type_g.values()) == pytest.approx(summary.total_mass_g, abs=0.1)
+
+  # Every plate in region mode is single-spool (one filament color per plate).
+  for plate in summary.plate_packing.plates:
+    assert len(plate.filament_mass_by_type_g) == 1
+
+  manifest = json.loads(summary.manifest_path.read_text(encoding="utf-8"))
+  parts_by_name = {p["part_name"]: p for p in manifest["parts"]}
+  assert parts_by_name["kit_sump_pan"]["region"] == "covers"
+  assert parts_by_name["kit_sump_pan"]["color"] == "Orange"
+  assert parts_by_name["kit_spark_plug"]["region"] == "covers"
+  assert parts_by_name["kit_spark_plug"]["color"] == "Orange"
+  assert parts_by_name["kit_crankcase_left"]["color"] == "Silver"
+
+  guide_text = summary.guide_path.read_text(encoding="utf-8")
+  assert "PETG (Orange)" in guide_text
+  assert "PETG (Silver)" in guide_text
+
+  assert summary.assembly_manual_pdf_path is not None
+  assert summary.assembly_manual_pdf_path.is_file()
+  assert summary.assembly_manual_pdf_path.read_bytes().startswith(b"%PDF")

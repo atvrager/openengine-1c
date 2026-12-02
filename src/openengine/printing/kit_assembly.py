@@ -67,7 +67,11 @@ from openengine.printing.orientation import (
 from openengine.printing.packing import (
     BuildPlateReport,
     PlatePackingResult,
+    get_part_color,
+    get_part_region,
+    get_part_stage,
     pack_print_kit_plates,
+    resolve_region_colors,
 )
 from openengine.printing.stamping import (
     PartStampResult,
@@ -726,12 +730,17 @@ def _serialize_part_report(
     meta: Optional[KitPart],
     orient_res: Optional[OrientedPartResult],
     stamp_res: Optional[PartStampResult] = None,
+    part_color: Optional[str] = None,
 ) -> dict[str, Any]:
   """Convert a ``PartPrintReport`` and optional orientation/stamp metadata to JSON dict."""
   payload = asdict(rep)
   payload["stl_path"] = str(rep.stl_path)
   if meta is not None:
     payload["category"] = meta.category
+    payload["region"] = get_part_region(rep.part_name, category=meta.category)
+    payload["stage"] = get_part_stage(rep.part_name)
+    if part_color is not None:
+      payload["color"] = part_color
     payload["notes"] = meta.notes
     payload["preferred_rotation_xyz_deg"] = (
         list(meta.preferred_rotation_xyz_deg) if meta.preferred_rotation_xyz_deg is not None else None
@@ -785,6 +794,7 @@ def _write_kit_manifest(
     bom_parts: Mapping[str, KitPart],
     orient_results: Mapping[str, OrientedPartResult],
     stamp_results: Mapping[str, PartStampResult],
+    part_colors: Optional[Mapping[str, str]] = None,
 ) -> Path:
   """Write structured ``print_kit_manifest.json`` summarizing config, BOM, and checks."""
   profile = summary.filament_profile
@@ -846,6 +856,7 @@ def _write_kit_manifest(
               bom_parts.get(rep.part_name),
               orient_results.get(rep.part_name),
               stamp_results.get(rep.part_name),
+              part_colors.get(rep.part_name) if part_colors else None,
           )
           for rep in summary.parts_reports
       ],
@@ -945,6 +956,16 @@ def run_print_kit_workflow(
   orient_results: dict[str, OrientedPartResult] = {}
   stamp_results: dict[str, PartStampResult] = {}
   stamped_flags: dict[str, bool] = {}
+  use_region_colors = (cfg.plate_group_mode == "region") or bool(cfg.region_colors)
+  resolved_colors = resolve_region_colors(cfg.region_colors) if use_region_colors else None
+  part_colors: Optional[dict[str, str]] = (
+      {
+          name: get_part_color(name, resolved_colors, category=kp.category)
+          for name, kp in bom_parts.items()
+      }
+      if resolved_colors is not None
+      else None
+  )
 
   for name, kp in bom_parts.items():
     oriented = orient_part_for_printing(
@@ -981,6 +1002,11 @@ def run_print_kit_workflow(
         apply_shrinkage_compensation(part_for_export, shrink_xyz)
     )
     stl_path = stl_dir / f"{name}.stl"
+    part_filament_label = (
+        f"{profile.name} ({part_colors[name]})"
+        if part_colors is not None
+        else profile.name
+    )
     rep = analyze_part_printability(
         part=compensated,
         part_name=name,
@@ -991,6 +1017,7 @@ def run_print_kit_workflow(
         angular_deflection=eff_ang_deflection,
         orient_first=False,
         compensate_shrinkage=False,
+        filament_type=part_filament_label,
         part_id=part_id,
         stamped=stamped_flags[name],
         ignore_z0_pocket=ignore_pocket,
@@ -1040,6 +1067,7 @@ def run_print_kit_workflow(
         margin_mm=cfg.plate_margin_mm,
         gap_mm=cfg.plate_gap_mm,
         brim_gap_mm=brim_gap,
+        region_colors=resolved_colors,
     )
 
   all_reports = list(parts_reports) + ([coupon_report] if coupon_report is not None else [])
@@ -1068,6 +1096,7 @@ def run_print_kit_workflow(
         bom_parts=bom_parts,
         asm_parts=asm_0,
         stamped_flags=stamped_flags if stamp_part_ids else None,
+        part_colors=part_colors,
     )
 
   summary = PrintKitSummary(
@@ -1099,6 +1128,7 @@ def run_print_kit_workflow(
       bom_parts=bom_parts,
       orient_results=orient_results,
       stamp_results=stamp_results,
+      part_colors=part_colors,
   )
   write_print_guide_markdown(summary, guide_path)
   return summary

@@ -4,7 +4,7 @@ FDM minimum walls and clearances are governed by nozzle extrusion width, layer
 stair-stepping, and polymer shrinkage rather than naive geometric scaling.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 from build123d import Part
@@ -35,8 +35,15 @@ MESH_QUALITY_PRESETS: dict[str, tuple[float, float]] = {
 }
 VALID_MESH_QUALITIES: tuple[str, ...] = tuple(MESH_QUALITY_PRESETS.keys())
 DEFAULT_MESH_QUALITY: str = "ultra"
-VALID_PLATE_GROUP_MODES: tuple[str, ...] = ("fewest", "slicer", "category")
+VALID_PLATE_GROUP_MODES: tuple[str, ...] = ("fewest", "slicer", "category", "region", "stage")
 DEFAULT_PLATE_GROUP_MODE: str = "fewest"
+VALID_ENGINE_REGIONS: tuple[str, ...] = ("castings", "covers", "rotating", "valvetrain")
+DEFAULT_REGION_COLORS: dict[str, str] = {
+    "castings": "Silver",
+    "covers": "Red",
+    "rotating": "Gunmetal",
+    "valvetrain": "Gold",
+}
 DEFAULT_PLATE_MARGIN_MM: float = 8.0
 DEFAULT_PLATE_GAP_MM: float = 6.0
 DEFAULT_BRIM_PLATE_GAP_MM: float = 12.0
@@ -119,9 +126,10 @@ class PrintKitConfig:
     clearance_bias_mm: Additive user calibration offset (positive loosens fits).
     include_coupon: Whether to include the filament tolerance calibration coupon.
     pack_plates: Whether to pack kit parts into merged build-plate meta-STLs.
-    plate_group_mode: Plate grouping strategy (``"fewest"``, ``"slicer"``, ``"category"``).
+    plate_group_mode: Plate grouping strategy (``"fewest"``, ``"slicer"``, ``"category"``, ``"region"``, ``"stage"``).
     plate_margin_mm: Minimum print-volume edge clearance margin in mm on packed plates.
     plate_gap_mm: Minimum inter-part XY spacing in mm on non-brim packed plates.
+    region_colors: Optional overrides mapping engine region (``castings``, ``covers``, ``rotating``, ``valvetrain``) to color name.
   """
 
   scale: float = DEFAULT_KIT_SCALE
@@ -144,6 +152,7 @@ class PrintKitConfig:
   plate_group_mode: str = DEFAULT_PLATE_GROUP_MODE
   plate_margin_mm: float = DEFAULT_PLATE_MARGIN_MM
   plate_gap_mm: float = DEFAULT_PLATE_GAP_MM
+  region_colors: dict[str, str] = field(default_factory=dict)
 
   def __post_init__(self) -> None:
     self.scale = float(self.scale)
@@ -226,6 +235,19 @@ class PrintKitConfig:
       raise ValueError(
           f"plate_gap_mm must be >= {MIN_PLATE_GAP_MM}, got {self.plate_gap_mm}"
       )
+
+    normalized_colors: dict[str, str] = {}
+    for raw_region, raw_color in dict(self.region_colors).items():
+      region_key = str(raw_region).strip().lower()
+      if region_key not in VALID_ENGINE_REGIONS:
+        raise ValueError(
+            f"region_colors key must be one of {VALID_ENGINE_REGIONS}, got {raw_region!r}"
+        )
+      color_val = str(raw_color).strip()
+      if not color_val:
+        raise ValueError(f"region_colors[{raw_region!r}] must be a non-empty color name")
+      normalized_colors[region_key] = color_val
+    self.region_colors = normalized_colors
 
   @property
   def filament_profile(self) -> FilamentProfile:
