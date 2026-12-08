@@ -20,6 +20,7 @@ from openengine.printing import (
     generate_assembly_manual_pdf,
     get_part_id,
     orient_part_for_printing,
+    resolve_manual_state_machine,
     run_print_kit_workflow,
     stamp_part_id,
     verify_kit_fitment_and_collisions,
@@ -355,12 +356,57 @@ def test_part_id_stamping_and_support_preservation(tmp_path: Path) -> None:
       assert rep.support_recommendation == "none"
 
 
+def test_manual_state_machine_monotonicity_and_physical_order() -> None:
+  """Verify manual follows a strict state machine: zero disappearing parts and valid build order."""
+  cfg = PrintKitConfig(scale=0.5, filament="PETG")
+  asm = build_full_kit_assembly_parts(cfg, crank_angle_deg=0.0)
+  steps = resolve_manual_state_machine(expected_asm_keys=asm.keys())
+
+  assert len(steps) == 15
+  last_after_by_asm: dict[str, tuple[str, ...]] = {}
+  step_installed: dict[str, int] = {}
+
+  for step in steps:
+    target = step.spec.target_asm
+    prev_after = last_after_by_asm.get(target, ())
+    # Strict monotonic preservation: context equals exact previous state of target assembly.
+    assert step.context_keys == prev_after, (
+        f"Step {step.spec.step_num} ({target}) dropped or altered prior parts"
+    )
+    active_keys = tuple(k for k, _ in step.active_placements)
+    assert set(step.context_keys).isdisjoint(active_keys)
+    assert step.after_keys == step.context_keys + active_keys
+
+    for add in step.spec.add_parts:
+      step_installed[add.asm_key] = step.spec.step_num
+
+    last_after_by_asm[target] = step.after_keys
+    for merge in step.spec.merge_subasms:
+      last_after_by_asm.pop(merge.subasm_name, None)
+
+  # All 42 instances accounted for, final main state is complete, no unmerged sub-assemblies.
+  assert set(last_after_by_asm.keys()) == {"main"}
+  assert set(last_after_by_asm["main"]) == set(asm.keys())
+
+  # Physical order constraints:
+  # 1. Bushings (08) installed before crankcase halves (11, 12) and remain present when case closes.
+  assert step_installed["kit_main_bushing_left"] < step_installed["kit_crankcase_left"]
+  assert step_installed["kit_main_bushing_right"] < step_installed["kit_crankcase_right"]
+  case_step = next(s for s in steps if s.spec.step_num == step_installed["kit_crankcase_left"])
+  assert "kit_main_bushing_left" in case_step.context_keys
+  assert "kit_main_bushing_right" in case_step.context_keys
+
+  # 2. Crankcase halves (11, 12) closed strictly before flywheel (09) installs outside -Y wall.
+  assert step_installed["kit_crankcase_left"] < step_installed["kit_flywheel"]
+  assert step_installed["kit_crankcase_right"] < step_installed["kit_flywheel"]
+
+
 def test_assembly_manual_pdf_generation(tmp_path: Path) -> None:
-  """Verify standalone IKEA-style assembly_manual.pdf generation produces a valid multi-page PDF."""
+  """Verify standalone IKEA-style assembly_manual.pdf generation produces a valid 18-page PDF."""
   cfg = PrintKitConfig(scale=0.5, filament="PETG")
   pdf_path = tmp_path / "assembly_manual.pdf"
   out = generate_assembly_manual_pdf(cfg, pdf_path)
   assert out.is_file()
   raw = out.read_bytes()
   assert raw.startswith(b"%PDF")
-  assert raw.count(b"/Type /Page\n") >= 14 or raw.count(b"/Type /Page ") >= 14 or len(raw) > 100_000
+  assert raw.count(b"/Type /Page\n") >= 18 or raw.count(b"/Type /Page ") >= 18 or len(raw) > 100_000

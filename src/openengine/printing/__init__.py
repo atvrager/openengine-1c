@@ -47,7 +47,11 @@ from .kit_valvetrain import (
     build_kit_valvetrain_assembly_parts,
     build_kit_valvetrain_parts,
 )
-from .manual import generate_assembly_manual_pdf
+from .manual import (
+    ResolvedManualStep,
+    generate_assembly_manual_pdf,
+    resolve_manual_state_machine,
+)
 from .materials import (
     DEFAULT_FILAMENT_NAME,
     FILAMENT_PROFILES,
@@ -160,6 +164,7 @@ __all__ = [
     "PlatePlacement",
     "PrintKitConfig",
     "PrintKitSummary",
+    "ResolvedManualStep",
     "SnapFitDesign",
     "VALID_ENGINE_REGIONS",
     "VALID_MESH_QUALITIES",
@@ -214,6 +219,7 @@ __all__ = [
     "press_interference_radial_mm",
     "primitives",
     "report",
+    "resolve_manual_state_machine",
     "resolve_mesh_deflections",
     "resolve_region_colors",
     "run_print_kit_workflow",
