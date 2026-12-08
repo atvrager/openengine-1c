@@ -122,7 +122,7 @@ BUILD_STAGE_LABELS: dict[str, str] = {
     "stage5_covers_finish": "stage 5: covers, shroud & crank",
 }
 PART_BUILD_STAGE: dict[str, str] = {
-    # Stage 1 (Manual Steps 1-3)
+    # Stage 1 (Manual Steps 1-4: rotating core + bushings)
     "kit_crank_left": "stage1_rotating_core",
     "kit_crank_right": "stage1_rotating_core",
     "kit_crankpin": "stage1_rotating_core",
@@ -131,11 +131,11 @@ PART_BUILD_STAGE: dict[str, str] = {
     "kit_piston": "stage1_rotating_core",
     "kit_wrist_pin": "stage1_rotating_core",
     "kit_main_bushing": "stage1_rotating_core",
-    "kit_flywheel": "stage1_rotating_core",
-    # Stage 2 (Manual Step 4)
+    # Stage 2 (Manual Steps 5-6: crankcase halves, sump pan & flywheel)
     "kit_crankcase_left": "stage2_crankcase_sump",
     "kit_crankcase_right": "stage2_crankcase_sump",
     "kit_sump_pan": "stage2_crankcase_sump",
+    "kit_flywheel": "stage2_crankcase_sump",
     # Stage 3 (Manual Steps 5-7)
     "kit_cylinder_block": "stage3_top_end",
     "kit_cylinder_head": "stage3_top_end",
