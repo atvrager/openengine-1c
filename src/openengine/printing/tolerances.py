@@ -114,7 +114,7 @@ class PrintKitConfig:
     nozzle_diameter_mm: Extruder nozzle orifice diameter in mm.
     layer_height_mm: Slicer layer height in mm.
     print_volume_mm: Printer build volume ``(X, Y, Z)`` in mm (default ``250x220x270``).
-    cutaway: Whether to generate sectioned display cutaway housings.
+    cutaway: Whether to include tasteful viewing windows in housings/covers (default True).
     infill_pct: Target slicer infill percentage in [0.0, 100.0].
     wall_loops: Perimeter wall loop count (>= 1).
     top_bottom_layers: Solid top and bottom shell layer count (>= 1).
@@ -137,7 +137,7 @@ class PrintKitConfig:
   nozzle_diameter_mm: float = DEFAULT_NOZZLE_DIAMETER_MM
   layer_height_mm: float = DEFAULT_LAYER_HEIGHT_MM
   print_volume_mm: tuple[float, float, float] = DEFAULT_PRINT_VOLUME_MM
-  cutaway: bool = False
+  cutaway: bool = True
   infill_pct: float = DEFAULT_INFILL_PCT
   wall_loops: int = DEFAULT_WALL_LOOPS
   top_bottom_layers: int = DEFAULT_TOP_BOTTOM_LAYERS

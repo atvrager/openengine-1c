@@ -544,19 +544,18 @@ def _audit_kit_clearances_and_snaps(
       "Stepped idler pin base vs crankcase_right blind teardrop socket",
   ))
 
-  if not cfg.cutaway:
-    cover_sock_radii = _extract_cylindrical_radii(_part("kit_right_timing_cover"), (0.0, 1.0, 0.0), (0.0, 0.0, z_i1))
-    checks.append(_check_radial_joint(
-        "idler_pin_to_timing_cover",
-        "kit_timing_idler_pin_1",
-        "kit_right_timing_cover",
-        "slip",
-        r_slip,
-        min(ipin_radii) if ipin_radii else None,
-        min(cover_sock_radii) if cover_sock_radii else None,
-        _ov("kit_timing_idler_pin_1", "kit_right_timing_cover"),
-        "Stepped idler pin tips vs timing cover blind sockets",
-    ))
+  cover_sock_radii = _extract_cylindrical_radii(_part("kit_right_timing_cover"), (0.0, 1.0, 0.0), (0.0, 0.0, z_i1))
+  checks.append(_check_radial_joint(
+      "idler_pin_to_timing_cover",
+      "kit_timing_idler_pin_1",
+      "kit_right_timing_cover",
+      "slip",
+      r_slip,
+      min(ipin_radii) if ipin_radii else None,
+      min(cover_sock_radii) if cover_sock_radii else None,
+      _ov("kit_timing_idler_pin_1", "kit_right_timing_cover"),
+      "Stepped idler pin tips vs timing cover blind sockets",
+  ))
 
   crank_gear_radii = _extract_cylindrical_radii(_part("kit_timing_gear_crank_14t"), (0.0, 1.0, 0.0), (0.0, 0.0, z_crank))
   checks.append(_check_radial_joint(

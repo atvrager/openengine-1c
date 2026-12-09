@@ -1793,7 +1793,11 @@ def print_kit(
         "--print-volume",
         help="Printer build volume 'X,Y,Z' in mm (default 250,220,270)",
     ),
-    cutaway: bool = typer.Option(False, "--cutaway/--no-cutaway", help="Generate sectioned display cutaway housings"),
+    cutaway: bool = typer.Option(
+        True,
+        "--cutaway/--no-cutaway",
+        help="Include tasteful viewing windows in housings/covers (default ON; --no-cutaway for solid housings)",
+    ),
     infill: float = typer.Option(20.0, "--infill", help="Slicer infill percentage (0..100)"),
     wall_loops: int = typer.Option(3, "--wall-loops", help="Perimeter wall loop count (>= 1)"),
     top_bottom_layers: int = typer.Option(
