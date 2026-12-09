@@ -73,12 +73,14 @@ GEAR_INVOLUTE_SAMPLES: int = 7
 
 # Timing shaft / pin / socket mating dimensions.
 CRANK_TIMING_JOURNAL_R_1TO1_MM: float = 10.0
-CRANK_TIMING_FLAT_MIN_MM: float = 1.0
-CRANK_TIMING_FLAT_1TO1_MM: float = 2.0
+CRANK_TIMING_FLAT_MIN_MM: float = 1.5
+CRANK_TIMING_FLAT_1TO1_MM: float = 3.0
 IDLER_PIN_MIN_R_MM: float = 2.0
 IDLER_PIN_R_1TO1_MM: float = 5.0
-IDLER_PIN_MIN_Y_1TO1_MM: float = 44.0
+IDLER_PIN_MIN_Y_1TO1_MM: float = 41.4
 IDLER_PIN_MAX_Y_1TO1_MM: float = 67.5
+IDLER_SOCKET_START_Y_1TO1_MM: float = 41.0
+IDLER_DETENT_BUMP_MM: float = 0.14
 IDLER_SHOULDER_MAX_DR_MM: float = 1.0
 IDLER_SHOULDER_MIN_DR_MM: float = 0.5
 IDLER_GEAR_AXIAL_CLEAR_MM: float = 0.15
@@ -90,12 +92,16 @@ CAM_CORE_MIN_R_MM: float = 3.0
 CAM_CORE_R_1TO1_MM: float = 10.0
 CAM_NOSE_MIN_R_MM: float = 2.5
 CAM_NOSE_R_1TO1_MM: float = 8.0
-CAM_FLAT_MIN_MM: float = 0.8
-CAM_FLAT_1TO1_MM: float = 1.6
+CAM_FLAT_MIN_MM: float = 1.2
+CAM_FLAT_1TO1_MM: float = 2.4
+CAM_LOBE_FLAT_X_MIN_MM: float = 1.0
+CAM_LOBE_FLAT_X_1TO1_MM: float = 2.0
+CAM_LOBE_FLAT_Z_MIN_MM: float = 0.8
+CAM_LOBE_FLAT_Z_1TO1_MM: float = 1.6
 CAM_CORE_MIN_Y_1TO1_MM: float = -32.0
 CAM_CORE_FLANGE_END_Y_1TO1_MM: float = -30.05
 CAM_CORE_KEY_START_Y_1TO1_MM: float = -15.5
-CAM_CORE_KEY_END_Y_1TO1_MM: float = 14.0
+CAM_CORE_KEY_END_Y_1TO1_MM: float = 40.0
 CAM_CORE_NOSE_START_Y_1TO1_MM: float = 40.0
 CAM_CORE_NOSE_END_Y_1TO1_MM: float = 62.0
 CAM_BASE_R_1TO1_MM: float = 16.0
@@ -112,7 +118,8 @@ ROCKER_SHAFT_MIN_R_MM: float = 1.3
 ROCKER_SHAFT_R_1TO1_MM: float = 3.2
 ROCKER_SHAFT_MIN_FLANGE_T_MM: float = 0.8
 ROCKER_SHAFT_FLANGE_T_1TO1_MM: float = 1.5
-ROCKER_SHAFT_MAX_Y_1TO1_MM: float = 17.45
+ROCKER_SHAFT_MAX_Y_1TO1_MM: float = 25.4
+ROCKER_DETENT_BUMP_MM: float = 0.12
 ROCKER_TOWER_FRONT_Y_1TO1_MM: float = -30.0
 ROCKER_THICK_Y_1TO1_MM: float = 9.0
 ROCKER_BOSS_R_1TO1_MM: float = 5.5
@@ -308,8 +315,14 @@ def _pose_gear_xy(
 
 
 @functools.lru_cache(maxsize=8)
-def _cached_idler_pin_local(s: float, face_w: float, gear_y: float, pin_r: float) -> Part:
-  """Cached stepped, support-free idler pin along +Y with -Y end at Y=y_min."""
+def _cached_idler_pin_local(
+    s: float,
+    face_w: float,
+    gear_y: float,
+    pin_r: float,
+    r_slip: float,
+) -> Part:
+  """Cached stepped, support-free idler pin along +Y with -Y snap-detent bead for retention."""
   y_min = IDLER_PIN_MIN_Y_1TO1_MM * s
   y_max = IDLER_PIN_MAX_Y_1TO1_MM * s
   y_wall = TIMING_TUNNEL_WALL_Y_MM * s
@@ -334,10 +347,24 @@ def _cached_idler_pin_local(s: float, face_w: float, gear_y: float, pin_r: float
   z_flare = y_flare_end - y_min
   z_sh_end = y_shoulder_end - y_min
 
+  # 41-deg ramped snap-detent retention bead on -Y socket stub (zero overhang, 0.000 mm3 seated collision)
+  z_det = ((IDLER_SOCKET_START_Y_1TO1_MM + 3.0) * s) - y_min
+  det_half_flat = max(0.25, 0.45 * s)
+  r_bead = pin_r + r_slip + IDLER_DETENT_BUMP_MM
+  det_slope = (r_bead - pin_r) * 1.15
+  z_det_0 = max(chamf_bed + 0.05, z_det - det_half_flat - det_slope)
+  z_det_1 = max(z_det_0 + 0.05, z_det - det_half_flat)
+  z_det_2 = min(z_wall - 0.1, z_det + det_half_flat)
+  z_det_3 = min(z_wall - 0.02, z_det + det_half_flat + det_slope)
+
   profile_pts: list[tuple[float, float]] = [
       (0.0, 0.0),
       (pin_r - chamf_bed, 0.0),
       (pin_r, chamf_bed),
+      (pin_r, z_det_0),
+      (r_bead, z_det_1),
+      (r_bead, z_det_2),
+      (pin_r, z_det_3),
       (pin_r, z_wall),
       (r_shoulder, z_flare),
   ]
@@ -358,13 +385,38 @@ def _cached_idler_pin_local(s: float, face_w: float, gear_y: float, pin_r: float
   return pin_bp.part.rotate(Axis.X, -ROT_90_DEG).translate((0.0, y_min, 0.0))
 
 
-def _cam_specs(cfg: PrintKitConfig) -> tuple[float, float, float, float]:
-  """Return (scale, cam_core_r, cam_nose_r, flat_depth) matching Board #14."""
+def _make_chiral_keyed_cylinder(
+    radius_mm: float,
+    length_mm: float,
+    flat_x_mm: float,
+    flat_y_mm: float,
+) -> Part:
+  """Build a chiral 2-flat cylinder along +Z (flats on +X and -Y -> +X/+Z world after -90 X).
+
+  Has zero rotational symmetries in 3D, blocking 180-deg flips around X, Y, and Z while
+  preserving >200 deg of continuous cylindrical bearing arc on the load side.
+  """
+  cut_pad = radius_mm + 2.0
+  x_flat = radius_mm - flat_x_mm
+  y_flat = -(radius_mm - flat_y_mm)
+  with BuildPart() as bp:
+    Cylinder(radius=radius_mm, height=length_mm, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    with Locations((x_flat + HALF_FACTOR * cut_pad, 0.0, HALF_FACTOR * length_mm)):
+      Box(cut_pad, 2.0 * cut_pad, length_mm + 2.0, mode=Mode.SUBTRACT)
+    with Locations((0.0, y_flat - HALF_FACTOR * cut_pad, HALF_FACTOR * length_mm)):
+      Box(2.0 * cut_pad, cut_pad, length_mm + 2.0, mode=Mode.SUBTRACT)
+  return bp.part
+
+
+def _cam_specs(cfg: PrintKitConfig) -> tuple[float, float, float, float, float, float]:
+  """Return (scale, cam_core_r, cam_nose_r, nose_flat_d, lobe_flat_x, lobe_flat_z)."""
   s = cfg.scale
   core_r = max(CAM_CORE_MIN_R_MM, CAM_CORE_R_1TO1_MM * s)
   nose_r = max(CAM_NOSE_MIN_R_MM, CAM_NOSE_R_1TO1_MM * s)
   flat_d = max(CAM_FLAT_MIN_MM, CAM_FLAT_1TO1_MM * s)
-  return s, core_r, nose_r, flat_d
+  lobe_flat_x = max(CAM_LOBE_FLAT_X_MIN_MM, CAM_LOBE_FLAT_X_1TO1_MM * s)
+  lobe_flat_z = max(CAM_LOBE_FLAT_Z_MIN_MM, CAM_LOBE_FLAT_Z_1TO1_MM * s)
+  return s, core_r, nose_r, flat_d, lobe_flat_x, lobe_flat_z
 
 
 @functools.lru_cache(maxsize=8)
@@ -373,17 +425,17 @@ def _cached_camshaft_core_local(
     core_r: float,
     nose_r: float,
     flat_d: float,
+    lobe_flat_x: float,
+    lobe_flat_z: float,
     face_w: float,
     gear_y: float,
 ) -> Part:
-  """Cached unposed split D-keyed camshaft core in world orientation at cam_angle=0 (centered Z=0)."""
+  """Cached unposed chiral-keyed camshaft core with continuous rear keyway for lobe slide-on."""
   flange_r = core_r + max(1.2, 2.0 * s)
 
   y_flange_0 = CAM_CORE_MIN_Y_1TO1_MM * s
   y_flange_1 = CAM_CORE_FLANGE_END_Y_1TO1_MM * s
   y_key_0 = CAM_CORE_KEY_START_Y_1TO1_MM * s
-  y_key_1 = CAM_CORE_KEY_END_Y_1TO1_MM * s
-  y_trans_end = y_key_1 + max(1.5 * s, flat_d)
   y_nose_0 = CAM_CORE_NOSE_START_Y_1TO1_MM * s
   y_nose_1 = max(CAM_CORE_NOSE_END_Y_1TO1_MM * s, gear_y + HALF_FACTOR * face_w)
 
@@ -395,28 +447,14 @@ def _cached_camshaft_core_local(
     Cylinder(radius=core_r, height=y_key_0 - y_flange_1, align=(Align.CENTER, Align.CENTER, Align.MIN))
   front_part = front_bp.part.translate((0.0, 0.0, y_flange_1))
 
-  key_part = make_keyed_shaft_solid(
+  # Continuous chiral 2-flat keyway running all the way through rear bearing journal to y_nose_0
+  # so kit_cam_lobes (27) slides cleanly onto 26 from +Y and can only fit in ONE orientation!
+  key_part = _make_chiral_keyed_cylinder(
       radius_mm=core_r,
-      length_mm=y_key_1 - y_key_0,
-      flat_depth_mm=flat_d,
+      length_mm=y_nose_0 - y_key_0,
+      flat_x_mm=lobe_flat_x,
+      flat_y_mm=lobe_flat_z,
   ).translate((0.0, 0.0, y_key_0))
-
-  x_flat = core_r - flat_d
-  y_flat = math.sqrt(max(1.0e-12, (core_r * core_r) - (x_flat * x_flat)))
-  ang_deg = math.degrees(math.atan2(y_flat, x_flat))
-  with BuildPart() as trans_bp:
-    with BuildSketch(Plane.XY.offset(y_key_1)) as sk_a:
-      with BuildLine():
-        CenterArc((0.0, 0.0), core_r, start_angle=ang_deg, arc_size=360.0 - (2.0 * ang_deg))
-        Line((x_flat, -y_flat), (x_flat, y_flat))
-      make_face()
-    with BuildSketch(Plane.XY.offset(y_trans_end)) as sk_b:
-      Circle(radius=core_r)
-    loft([sk_a.sketch.faces()[0], sk_b.sketch.faces()[0]], ruled=True)
-
-  with BuildPart() as rear_bp:
-    Cylinder(radius=core_r, height=y_nose_0 - y_trans_end, align=(Align.CENTER, Align.CENTER, Align.MIN))
-  rear_part = rear_bp.part.translate((0.0, 0.0, y_trans_end))
 
   nose_part = make_keyed_shaft_solid(
       radius_mm=nose_r,
@@ -424,15 +462,15 @@ def _cached_camshaft_core_local(
       flat_depth_mm=flat_d,
   ).translate((0.0, 0.0, y_nose_0))
 
-  core_z = flange_part.fuse(front_part, key_part, trans_bp.part, rear_part, nose_part)
+  core_z = flange_part.fuse(front_part, key_part, nose_part)
   return core_z.rotate(Axis.X, -ROT_90_DEG)
 
 
 def _build_camshaft_core(cfg: PrintKitConfig, cam_angle_deg: float) -> Part:
-  """Pose split D-keyed camshaft core at cam_angle_deg."""
-  s, core_r, nose_r, flat_d = _cam_specs(cfg)
+  """Pose split chiral-keyed camshaft core at cam_angle_deg."""
+  s, core_r, nose_r, flat_d, lobe_flat_x, lobe_flat_z = _cam_specs(cfg)
   _, _, face_w, gear_y, _ = _timing_params(cfg)
-  core_local = _cached_camshaft_core_local(s, core_r, nose_r, flat_d, face_w, gear_y)
+  core_local = _cached_camshaft_core_local(s, core_r, nose_r, flat_d, lobe_flat_x, lobe_flat_z, face_w, gear_y)
   core_world = core_local.rotate(Axis.Y, cam_angle_deg).translate((0.0, 0.0, CAM_AXIS_Z_MM * s))
   return _ensure_single_part(core_world, "kit_camshaft_core")
 
@@ -451,11 +489,12 @@ def _build_lobe_solid_xy(is_intake: bool, s: float, z_start: float, width_mm: fl
 def _cached_cam_lobes_local(
     s: float,
     core_r: float,
-    flat_d: float,
+    lobe_flat_x: float,
+    lobe_flat_z: float,
     r_slip: float,
     min_wall: float,
 ) -> Part:
-  """Cached unposed dual-lobe D-keyed sleeve in world orientation at cam_angle=0 (centered Z=0)."""
+  """Cached unposed dual-lobe chiral-keyed sleeve in world orientation at cam_angle=0."""
   lobe_w = CAM_LOBE_WIDTH_1TO1_MM * s
   y_in = CAM_INTAKE_Y_1TO1_MM * s
   y_ex = CAM_EXHAUST_Y_1TO1_MM * s
@@ -480,11 +519,11 @@ def _cached_cam_lobes_local(
         )
 
   total_span = (2.0 * half_spacer) + (2.0 * lobe_w)
-  bore_cut = make_keyed_bore_cutter(
-      radius_mm=core_r,
+  bore_cut = _make_chiral_keyed_cylinder(
+      radius_mm=core_r + r_slip,
       length_mm=total_span + CUT_MARGIN_MM,
-      flat_depth_mm=flat_d,
-      clearance_mm=r_slip,
+      flat_x_mm=lobe_flat_x,
+      flat_y_mm=lobe_flat_z,
   ).translate((0.0, 0.0, -(HALF_FACTOR * total_span) - (HALF_FACTOR * CUT_MARGIN_MM)))
 
   sleeve_xy = Part(in_lobe.fuse(ex_lobe, spacer_bp.part).cut(bore_cut).wrapped)
@@ -492,18 +531,18 @@ def _cached_cam_lobes_local(
 
 
 def _build_cam_lobes(cfg: PrintKitConfig, cam_angle_deg: float) -> Part:
-  """Pose dual-lobe D-keyed cam sleeve at cam_angle_deg."""
-  s, core_r, _, flat_d = _cam_specs(cfg)
+  """Pose dual-lobe chiral-keyed cam sleeve at cam_angle_deg."""
+  s, core_r, _, _, lobe_flat_x, lobe_flat_z = _cam_specs(cfg)
   r_slip = slip_clearance_radial_mm(cfg)
   min_wall = min_printable_wall_mm(cfg)
-  sleeve_local = _cached_cam_lobes_local(s, core_r, flat_d, r_slip, min_wall)
+  sleeve_local = _cached_cam_lobes_local(s, core_r, lobe_flat_x, lobe_flat_z, r_slip, min_wall)
   sleeve_world = sleeve_local.rotate(Axis.Y, cam_angle_deg).translate((0.0, 0.0, CAM_AXIS_Z_MM * s))
   return _ensure_single_part(sleeve_world, "kit_cam_lobes")
 
 
 @functools.lru_cache(maxsize=8)
-def _cached_rocker_shaft_local(s: float) -> tuple[Part, float]:
-  """Cached stepped rocker shaft oriented along +Y and (solid, y_flange_0)."""
+def _cached_rocker_shaft_local(s: float, r_slip: float) -> tuple[Part, float]:
+  """Cached stepped rocker shaft reaching 16's rear bulkhead with subtle front retention bead."""
   shaft_r = max(ROCKER_SHAFT_MIN_R_MM, ROCKER_SHAFT_R_1TO1_MM * s)
   flange_r = shaft_r + min(1.5, 2.0 * s)
   flange_t = max(ROCKER_SHAFT_MIN_FLANGE_T_MM, ROCKER_SHAFT_FLANGE_T_1TO1_MM * s)
@@ -515,11 +554,26 @@ def _cached_rocker_shaft_local(s: float) -> tuple[Part, float]:
 
   total_len = y_rear_end - y_flange_0
   z_step = y_front_face - y_flange_0
+
+  # 41-deg ramped retention bead inside 16's front bulkhead (Y = -25.0*s; never passes through 29!)
+  z_det = (-25.0 * s) - y_flange_0
+  det_half_flat = max(0.25, 0.4 * s)
+  r_bead = shaft_r + r_slip + ROCKER_DETENT_BUMP_MM
+  det_slope = (r_bead - shaft_r) * 1.15
+  z_det_0 = max(z_step + 0.05, z_det - det_half_flat - det_slope)
+  z_det_1 = max(z_det_0 + 0.05, z_det - det_half_flat)
+  z_det_2 = z_det + det_half_flat
+  z_det_3 = z_det + det_half_flat + det_slope
+
   pts = [
       (0.0, 0.0),
       (flange_r, 0.0),
       (flange_r, z_step),
       (shaft_r, z_step),
+      (shaft_r, z_det_0),
+      (r_bead, z_det_1),
+      (r_bead, z_det_2),
+      (shaft_r, z_det_3),
       (shaft_r, total_len - chamf),
       (shaft_r - chamf, total_len),
       (0.0, total_len),
@@ -805,7 +859,7 @@ def _build_all_posed_components(
 ) -> dict[str, KitPart]:
   """Construct all 20 physical valvetrain instances posed at crank_angle_deg."""
   s, module_mm, face_w, gear_y, pin_r = _timing_params(cfg)
-  _, _, cam_nose_r, cam_flat_d = _cam_specs(cfg)
+  _, _, cam_nose_r, cam_flat_d, _, _ = _cam_specs(cfg)
   r_run = running_clearance_radial_mm(cfg)
   r_slip = slip_clearance_radial_mm(cfg)
 
@@ -830,7 +884,7 @@ def _build_all_posed_components(
   )
 
   idler_gear_xy = _cached_gear_solid_xy(IDLER_GEAR_TEETH, module_mm, face_w, pin_r, None, r_run)
-  idler_pin_local = _cached_idler_pin_local(s, face_w, gear_y, pin_r)
+  idler_pin_local = _cached_idler_pin_local(s, face_w, gear_y, pin_r, r_slip)
 
   idler_ratio = CRANK_GEAR_TEETH / IDLER_GEAR_TEETH
   idler_phases_deg = (
@@ -861,7 +915,7 @@ def _build_all_posed_components(
   cam_lobes = _build_cam_lobes(cfg, cam_angle_deg=cam_angle_deg)
 
   # 3. Rocker shafts & rocker arms.
-  r_shaft_local, r_shaft_y0 = _cached_rocker_shaft_local(s)
+  r_shaft_local, r_shaft_y0 = _cached_rocker_shaft_local(s, r_slip)
   rocker_shaft_in = _ensure_single_part(
       r_shaft_local.translate((ROCKER_PIVOT_X_1TO1_MM * s, r_shaft_y0, ROCKER_PIVOT_Z_1TO1_MM * s)),
       "kit_rocker_shaft_intake",

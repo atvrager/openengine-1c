@@ -254,21 +254,20 @@ def _extract_cylindrical_radii(
 def _compute_kit_snap_designs(cfg: PrintKitConfig) -> dict[str, SnapFitDesign]:
   """Recompute exact ``SnapFitDesign`` parameters for every snap joint in the kit."""
   s = cfg.scale
-  min_wall = min_printable_wall_mm(cfg, structural=True)
-  conrod_snap_len = max(7.0, 14.0 * s)
-  conrod_snap_width = min((19.0 * s) - (2.0 * min_wall), max(4.5, 10.0 * s))
+  conrod_snap_len = max(8.5, 18.0 * s)
+  conrod_snap_width = 19.0 * s
 
   specs: dict[str, tuple[float, float, float]] = {
       "conrod_cap": (conrod_snap_len, conrod_snap_width, 75.0),
-      "crankcase_split": (min(10.0, max(7.0, 16.0 * s)), min(6.0, 12.0 * s), 45.0),
+      "crankcase_split": (min(10.0, max(7.0, 16.0 * s)), min(6.0, 12.0 * s), 60.0),
       "sump_pan": (min(10.0, max(7.0, 16.0 * s)), min(6.0, 14.0 * s), 45.0),
       "block_to_case": (min(11.0, max(8.0, 20.0 * s)), min(6.0, 12.0 * s), 45.0),
       "head_to_block": (min(13.0, max(8.5, 22.0 * s)), min(6.0, 12.0 * s), 45.0),
       "tower_to_head": (min(12.0, max(7.5, 18.0 * s)), min(5.5, 11.0 * s), 45.0),
       "cover_to_tower": (min(13.0, max(8.5, 22.0 * s)), min(6.0, 12.0 * s), 45.0),
       "timing_cover": (min(12.0, max(8.0, 20.0 * s)), min(6.0, 12.0 * s), 45.0),
-      "fan_shroud": (min(10.0, max(7.0, 16.0 * s)), min(5.5, 11.0 * s), 45.0),
-      "intake_carb": (min(11.0, max(8.0, 16.0 * s)), min(4.0, 9.0 * s), 45.0),
+      "fan_shroud": (min(11.0, max(9.0, 20.0 * s)), min(6.0, 12.0 * s), 70.0),
+      "intake_carb": (min(11.0, max(8.0, 16.0 * s)), min(4.5, 9.0 * s), 45.0),
       "calibration_coupon": (SNAP_AVAILABLE_LEN_MM, SNAP_BEAM_WIDTH_MM, 75.0),
   }
   return {

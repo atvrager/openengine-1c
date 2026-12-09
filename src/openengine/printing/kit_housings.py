@@ -69,7 +69,7 @@ TIMING_TUNNEL_FLOOR_Y_MM: float = 48.0
 TIMING_TUNNEL_BACK_Y_MM: float = 52.0
 TIMING_POCKET_HALF_X_MM: float = 41.0
 TIMING_POCKET_MAX_Y_MM: float = 64.0
-IDLER_SOCKET_START_Y_MM: float = 43.5
+IDLER_SOCKET_START_Y_MM: float = 41.0
 TIMING_COVER_WIDTH_X_MM: float = 96.0
 TIMING_COVER_BOT_Z_MM: float = -196.0
 TIMING_COVER_POCKET_BOT_Z_MM: float = -192.0
@@ -94,7 +94,9 @@ LINER_SPIGOT_BLOCK_BOT_Z_MM: float = -105.0
 MAIN_POCKET_RADIUS_MM: float = 31.0
 MAIN_POCKET_MIN_Y_MM: float = 26.0
 MAIN_POCKET_MAX_Y_MM: float = 43.0
-MAIN_THRU_RADIUS_MM: float = 17.0
+MAIN_THRU_LEFT_RADIUS_MM: float = 15.0
+MAIN_THRU_RIGHT_RADIUS_MM: float = 10.0
+MAIN_THRU_RADIUS_MM: float = 15.0
 BUSHING_KEY_WIDTH_BASE_MM: float = 6.0
 BUSHING_KEY_MIN_WIDTH_MM: float = 2.4
 BUSHING_KEY_HEIGHT_BASE_MM: float = 3.5
@@ -166,19 +168,19 @@ SHROUD_MIN_Y_MM: float = -106.0
 SHROUD_MAX_Y_MM: float = -98.5
 SHROUD_MIN_Z_MM: float = -210.0
 SHROUD_MAX_Z_MM: float = -76.0
-SHROUD_CENTER_HOLE_R_MM: float = 15.0
+SHROUD_CENTER_HOLE_R_MM: float = 6.0
 SHROUD_ARM_XZ_MM: Tuple[Tuple[float, float], ...] = (
     (-74.0, -96.0),
     (74.0, -96.0),
-    (-74.0, -226.0),
-    (74.0, -226.0),
+    (-74.0, -208.0),
+    (74.0, -208.0),
 )
 
 INTAKE_START_X_MM: float = 60.0
-INTAKE_FLANGE_THICK_X_MM: float = 8.0
+INTAKE_FLANGE_THICK_X_MM: float = 11.0
 INTAKE_FLANGE_Y_MM: float = 64.0
 INTAKE_FLANGE_MIN_Z_MM: float = 15.0
-INTAKE_FLANGE_MAX_Z_MM: float = 51.5
+INTAKE_FLANGE_MAX_Z_MM: float = 52.0
 CARB_START_X_MM: float = 90.0
 CARB_END_X_MM: float = 144.3
 CARB_VENTURI_R_MM: float = 13.0
@@ -250,6 +252,63 @@ def _teardrop_bore(
   return cutter.rotate(rot_axis, ROT_180_DEG)
 
 
+def _teardrop_detent_recess_y(
+    r_base: float,
+    r_groove: float,
+    y_center: float,
+    half_flat_y: float,
+    z_center: float,
+    x_center: float = 0.0,
+) -> Part:
+  """Build a self-supporting 41-deg chamfered teardrop detent groove cutter along Y."""
+  dr = max(0.05, r_groove - r_base)
+  slope_y = dr * 1.15
+  y0 = y_center - half_flat_y - slope_y
+  y1 = y_center - half_flat_y
+  y2 = y_center + half_flat_y
+  y3 = y_center + half_flat_y + slope_y
+
+  def _td_pts(r: float) -> list[tuple[float, float]]:
+    pts = []
+    # Oriented with 42-deg crest pointing -Z_world (+Z_build when printed at (180,0,0)).
+    for idx in range(25):
+      ang = math.radians(-45.0 + 270.0 * idx / 24)
+      pts.append((r * math.cos(ang), r * math.sin(ang)))
+    pts.append((0.0, -r * math.sqrt(2.0)))
+    return pts
+
+  with BuildPart() as groove_bp:
+    with BuildSketch(Plane(origin=(x_center, y0, z_center), x_dir=(1.0, 0.0, 0.0), z_dir=(0.0, 1.0, 0.0))):
+      Polygon(_td_pts(r_base))
+    with BuildSketch(Plane(origin=(x_center, y1, z_center), x_dir=(1.0, 0.0, 0.0), z_dir=(0.0, 1.0, 0.0))):
+      Polygon(_td_pts(r_groove))
+    with BuildSketch(Plane(origin=(x_center, y2, z_center), x_dir=(1.0, 0.0, 0.0), z_dir=(0.0, 1.0, 0.0))):
+      Polygon(_td_pts(r_groove))
+    with BuildSketch(Plane(origin=(x_center, y3, z_center), x_dir=(1.0, 0.0, 0.0), z_dir=(0.0, 1.0, 0.0))):
+      Polygon(_td_pts(r_base))
+    loft(ruled=True)
+  return groove_bp.part
+
+
+def _make_idler_socket_cutter(cfg: PrintKitConfig, z_center: float) -> Part:
+  """Build deepened -Y teardrop idler socket + internal snap-detent groove for pin 25."""
+  s = cfg.scale
+  r_slip = slip_clearance_radial_mm(cfg)
+  r_pin = _idler_pin_radius_mm(s)
+  r_sock = r_pin + r_slip
+  sock_len = (TIMING_TUNNEL_FLOOR_Y_MM - IDLER_SOCKET_START_Y_MM) * s + 0.5
+  sock_mid_y = IDLER_SOCKET_START_Y_MM * s + HALF_FACTOR * sock_len
+  bore = _teardrop_bore(r_sock, sock_len, axis="Y", crest_up_world=False).translate(
+      (0.0, sock_mid_y, z_center)
+  )
+  # Internal snap-detent pocket matching 25's +0.14 mm thumb-press retention bead
+  r_det = r_sock + 0.14 + r_slip
+  y_det = (IDLER_SOCKET_START_Y_MM + 3.0) * s
+  half_flat = max(0.25, 0.45 * s) + r_slip
+  detent = _teardrop_detent_recess_y(r_sock, r_det, y_det, half_flat, z_center)
+  return _as_part(bore.fuse(detent))
+
+
 def _place_in_frame(
     part: Part,
     origin: Tuple[float, float, float],
@@ -271,13 +330,15 @@ def _build_snap_joint(
     recess_depth_mm: float = 0.0,
     anchor_depth_mm: float = 1.4,
     open_back_relief: bool = False,
+    retention_angle_deg: float = 45.0,
+    pocket_y_pad_mm: float = 0.0,
 ) -> _SnapJoint:
   """Build a scaled, filament-adaptive cantilever snap hook + mating pocket cutter."""
   design: SnapFitDesign = auto_size_cantilever_snap(
       cfg,
       available_length_mm=beam_len_mm,
       width_mm=width_mm,
-      retention_angle_deg=45.0,
+      retention_angle_deg=retention_angle_deg,
   )
   hook_local = make_cantilever_snap_hook(design)
   with BuildPart() as anchor_bp:
@@ -286,6 +347,15 @@ def _build_snap_joint(
   hook_anchored = _as_part(hook_local.fuse(anchor_bp.part))
 
   pocket_local = make_snap_pocket_cutter(design, design.clearance_mm)
+  if pocket_y_pad_mm > 0.0:
+    # Slightly widen snap pocket along beam-width axis (local Y) to absorb split-housing tolerance.
+    pocket_local = _as_part(
+        pocket_local.fuse(
+            pocket_local.translate((0.0, pocket_y_pad_mm, 0.0)),
+            pocket_local.translate((0.0, -pocket_y_pad_mm, 0.0)),
+        )
+    )
+
   male_relief_world: Optional[Part] = None
   if recess_depth_mm > 0.0:
     c = design.clearance_mm
@@ -305,6 +375,97 @@ def _build_snap_joint(
   )
 
 
+def _build_tapered_underside_split_snap(
+    cfg: PrintKitConfig,
+    beam_len_mm: float,
+    tip_width_mm: float,
+    x_root: float,
+    z_w_min: float,
+    x_dir: Tuple[float, float, float],
+    retention_angle_deg: float = 60.0,
+) -> _SnapJoint:
+  """Build a horizontal +Y split snap with a 42-deg self-supporting underside in (180,0,0) print."""
+  design: SnapFitDesign = auto_size_cantilever_snap(
+      cfg,
+      available_length_mm=beam_len_mm,
+      width_mm=tip_width_mm,
+      retention_angle_deg=retention_angle_deg,
+  )
+  dz_ret = design.undercut_mm / math.tan(math.radians(design.retention_angle_deg))
+  nose_x = min(design.tip_thickness_mm, max(0.4, 0.5 * design.tip_thickness_mm))
+  dz_lead = ((design.tip_thickness_mm + design.undercut_mm) - nose_x) / math.tan(math.radians(design.lead_angle_deg))
+  z_nose = design.beam_length_mm + dz_ret + design.hook_tip_flat_mm + dz_lead
+
+  slope = 1.12  # ~41.8 deg overhang slope (safely below 45-deg threshold)
+  w_root = tip_width_mm + (slope * z_nose)
+  z_w_root_top = z_w_min + w_root
+  z_w_mid = HALF_FACTOR * (z_w_min + z_w_root_top)
+  z_w_tip_top = z_w_min + tip_width_mm
+
+  # Build tall uniform-thickness snap hook covering [z_w_min, z_w_root_top], then trim 42-deg underside
+  tall_design = SnapFitDesign(
+      filament=design.filament,
+      beam_length_mm=design.beam_length_mm,
+      root_thickness_mm=design.root_thickness_mm,
+      tip_thickness_mm=design.tip_thickness_mm,
+      beam_width_mm=w_root,
+      undercut_mm=design.undercut_mm,
+      lead_angle_deg=design.lead_angle_deg,
+      retention_angle_deg=design.retention_angle_deg,
+      hook_tip_flat_mm=design.hook_tip_flat_mm,
+      root_fillet_mm=design.root_fillet_mm,
+      nominal_strain=design.nominal_strain,
+      max_strain=design.max_strain,
+      allowable_strain=design.allowable_strain,
+      stress_concentration_factor=design.stress_concentration_factor,
+      safety_factor=design.safety_factor,
+      is_safe=design.is_safe,
+      deflection_force_n=design.deflection_force_n,
+      mating_force_n=design.mating_force_n,
+      clearance_mm=design.clearance_mm,
+  )
+  hook_local = make_cantilever_snap_hook(tall_design)
+  with BuildPart() as anchor_bp:
+    with Locations((HALF_FACTOR * design.root_thickness_mm, 0.0, -0.7)):
+      Box(design.root_thickness_mm, w_root, 1.5)
+  hook_world = _place_in_frame(_as_part(hook_local.fuse(anchor_bp.part)), (x_root, 0.0, z_w_mid), x_dir, (0.0, 1.0, 0.0))
+  pkt_world = _place_in_frame(make_snap_pocket_cutter(tall_design, design.clearance_mm), (x_root, 0.0, z_w_mid), x_dir, (0.0, 1.0, 0.0))
+
+  # 42-deg underside trim wedge in YZ plane (removes +Z_world above the self-supporting line)
+  c = design.clearance_mm
+  c_z = c * math.hypot(1.0, slope)
+  y_hi = z_nose + c + 2.0
+  z_cut_hi = z_w_root_top + 10.0
+
+  with BuildSketch(Plane.YZ) as h_trim_sk:
+    Polygon([
+        (-0.5, z_w_tip_top + slope * (z_nose + 0.5)),
+        (y_hi, z_w_tip_top - slope * (y_hi - z_nose)),
+        (y_hi, z_cut_hi),
+        (-0.5, z_cut_hi),
+    ])
+  with BuildPart() as h_trim_bp:
+    extrude(h_trim_sk.sketch, amount=12.0, both=True)
+  h_trim = h_trim_bp.part.translate((x_root, 0.0, 0.0))
+
+  with BuildSketch(Plane.YZ) as p_trim_sk:
+    Polygon([
+        (-0.5, z_w_tip_top + c_z + slope * (z_nose + 0.5)),
+        (y_hi, z_w_tip_top + c_z - slope * (y_hi - z_nose)),
+        (y_hi, z_cut_hi),
+        (-0.5, z_cut_hi),
+    ])
+  with BuildPart() as p_trim_bp:
+    extrude(p_trim_sk.sketch, amount=12.0, both=True)
+  p_trim = p_trim_bp.part.translate((x_root, 0.0, 0.0))
+
+  return _SnapJoint(
+      hook=_as_part(hook_world.cut(h_trim)),
+      pocket_cutter=_as_part(pkt_world.cut(p_trim)),
+      male_relief_cutter=None,
+  )
+
+
 def _build_pin_pair(
     cfg: PrintKitConfig,
     radius_mm: float,
@@ -313,10 +474,12 @@ def _build_pin_pair(
     z_dir: Tuple[float, float, float],
     x_dir: Tuple[float, float, float] = (1.0, 0.0, 0.0),
     embed_mm: float = 1.2,
+    extra_hole_clearance_mm: float = 0.0,
+    chamfer_ratio: float = 0.3,
 ) -> Tuple[Part, Part]:
   """Build an embedded alignment pin and mating slip-clearance hole cutter."""
-  r_slip = slip_clearance_radial_mm(cfg)
-  chamfer_mm = min(0.5, 0.3 * radius_mm)
+  r_slip = slip_clearance_radial_mm(cfg) + extra_hole_clearance_mm
+  chamfer_mm = min(0.85, chamfer_ratio * radius_mm)
   pin_local = make_alignment_pin(radius_mm=radius_mm, length_mm=length_mm + embed_mm, chamfer_mm=chamfer_mm)
   pin_shifted = pin_local.translate((0.0, 0.0, -embed_mm))
 
@@ -388,39 +551,67 @@ def _crankcase_split_pins_and_snaps(
     holes.append(hole)
 
   l_snap = min(10.0, max(7.0, 16.0 * s))
-  snap_specs = (
-      ((-62.0 * s, 0.0, -98.0 * s), (-1.0, 0.0, 0.0), min(6.0, 12.0 * s), False),
-      ((62.0 * s, 0.0, -98.0 * s), (1.0, 0.0, 0.0), min(6.0, 12.0 * s), False),
-      ((-78.0 * s, 0.0, -230.5 * s), (-1.0, 0.0, 0.0), min(5.0, 11.0 * s), False),
-      ((78.0 * s, 0.0, -230.5 * s), (1.0, 0.0, 0.0), min(5.0, 11.0 * s), False),
-  )
+  w_top = min(6.0, 12.0 * s)
+  w_bot_tip = max(3.2, 7.0 * s)
+  # Top 2 split clips sit flush on Z_print = 0 (Z_world = BLOCK_BASE_Z_MM * s) -> zero overhang!
+  z_top_center = (BLOCK_BASE_Z_MM * s) - (HALF_FACTOR * w_top)
+  # Bottom 2 split clips use a 42-deg self-supporting tapered underside -> zero horizontal noodling!
+  z_bot_min = (SUMP_SPLIT_Z_MM + 4.0) * s
+
   joints = [
       _build_snap_joint(
           cfg,
           beam_len_mm=l_snap,
-          width_mm=w_snap,
-          root_origin=origin,
+          width_mm=w_top,
+          root_origin=(-62.0 * s, 0.0, z_top_center),
           z_dir=(0.0, 1.0, 0.0),
-          x_dir=x_dir,
-      )
-      for origin, x_dir, w_snap, _ in snap_specs
+          x_dir=(-1.0, 0.0, 0.0),
+          retention_angle_deg=60.0,
+      ),
+      _build_snap_joint(
+          cfg,
+          beam_len_mm=l_snap,
+          width_mm=w_top,
+          root_origin=(62.0 * s, 0.0, z_top_center),
+          z_dir=(0.0, 1.0, 0.0),
+          x_dir=(1.0, 0.0, 0.0),
+          retention_angle_deg=60.0,
+      ),
+      _build_tapered_underside_split_snap(
+          cfg,
+          beam_len_mm=l_snap,
+          tip_width_mm=w_bot_tip,
+          x_root=-78.0 * s,
+          z_w_min=z_bot_min,
+          x_dir=(-1.0, 0.0, 0.0),
+          retention_angle_deg=60.0,
+      ),
+      _build_tapered_underside_split_snap(
+          cfg,
+          beam_len_mm=l_snap,
+          tip_width_mm=w_bot_tip,
+          x_root=78.0 * s,
+          z_w_min=z_bot_min,
+          x_dir=(1.0, 0.0, 0.0),
+          retention_angle_deg=60.0,
+      ),
   ]
   return pins, holes, joints
 
 
 def _sump_snap_joints(cfg: PrintKitConfig) -> list[_SnapJoint]:
-  """Build the 6 perimeter snap hooks attaching kit_sump_pan up onto crankcase base."""
+  """Build the 6 perimeter snap hooks attaching kit_sump_pan up onto crankcase base (poka-yoke)."""
   s = cfg.scale
   l_snap = min(10.0, max(7.0, 16.0 * s))
   w_y = min(6.0, 14.0 * s)
   w_x = min(6.0, 12.0 * s)
 
-  # Hook back sits flush at outer perimeter and barbs latch inward so outer faces stay clean.
+  # Hook back sits flush at outer perimeter; rear-right snap shifted to +24*s for 180-deg poka-yoke.
   specs = (
       ((-48.0 * s, -CASE_HALF_Y_MM * s, SUMP_SPLIT_Z_MM * s), (0.0, 1.0, 0.0), w_y),
       ((48.0 * s, -CASE_HALF_Y_MM * s, SUMP_SPLIT_Z_MM * s), (0.0, 1.0, 0.0), w_y),
       ((-48.0 * s, CASE_HALF_Y_MM * s, SUMP_SPLIT_Z_MM * s), (0.0, -1.0, 0.0), w_y),
-      ((48.0 * s, CASE_HALF_Y_MM * s, SUMP_SPLIT_Z_MM * s), (0.0, -1.0, 0.0), w_y),
+      ((24.0 * s, CASE_HALF_Y_MM * s, SUMP_SPLIT_Z_MM * s), (0.0, -1.0, 0.0), w_y),
       ((-HALF_FACTOR * CASE_WIDTH_X_MM * s, -38.0 * s, SUMP_SPLIT_Z_MM * s), (1.0, 0.0, 0.0), w_x),
       ((HALF_FACTOR * CASE_WIDTH_X_MM * s, 38.0 * s, SUMP_SPLIT_Z_MM * s), (-1.0, 0.0, 0.0), w_x),
   )
@@ -440,13 +631,14 @@ def _sump_snap_joints(cfg: PrintKitConfig) -> list[_SnapJoint]:
 def _block_to_case_pins_and_snaps(
     cfg: PrintKitConfig,
 ) -> Tuple[list[Part], list[Part], list[_SnapJoint]]:
-  """Build Z=-85*s alignment pins and 4 corner snaps between block and crankcase."""
+  """Build Z=-85*s poka-yoke alignment pins and 4 corner snaps between block and crankcase."""
   s = cfg.scale
   r_pin = max(1.5, 3.0 * s)
   l_pin = max(2.5, 5.0 * s)
   pins: list[Part] = []
   holes: list[Part] = []
-  for px, py in ((51.5 * s, -26.0 * s), (-51.5 * s, 26.0 * s)):
+  # Both pins on +X side (+51.5*s, ±26*s): ties 11 & 12 together while hard-blocking 180-deg reversal!
+  for px, py in ((51.5 * s, -26.0 * s), (51.5 * s, 26.0 * s)):
     pin, hole = _build_pin_pair(
         cfg,
         radius_mm=r_pin,
@@ -454,6 +646,8 @@ def _block_to_case_pins_and_snaps(
         origin=(px, py, BLOCK_BASE_Z_MM * s),
         z_dir=(0.0, 0.0, -1.0),
         x_dir=(1.0, 0.0, 0.0),
+        extra_hole_clearance_mm=0.08,
+        chamfer_ratio=0.45,
     )
     pins.append(pin)
     holes.append(hole)
@@ -468,6 +662,7 @@ def _block_to_case_pins_and_snaps(
           root_origin=(sx, sy, BLOCK_BASE_Z_MM * s),
           z_dir=(0.0, 0.0, -1.0),
           x_dir=(1.0 if sx > 0 else -1.0, 0.0, 0.0),
+          pocket_y_pad_mm=0.15,
       )
       for sx in (-52.0 * s, 52.0 * s)
       for sy in (-38.0 * s, 38.0 * s)
@@ -478,14 +673,15 @@ def _block_to_case_pins_and_snaps(
 def _head_to_block_pins_and_snaps(
     cfg: PrintKitConfig,
 ) -> Tuple[list[Part], list[Part], list[_SnapJoint], list[Part]]:
-  """Build Z=0 diagonal alignment pins and 4 exterior corner latch tabs (head -> block)."""
+  """Build Z=0 poka-yoke +Y alignment pins and 4 exterior corner latch tabs (head -> block)."""
   s = cfg.scale
   w_min = min_printable_wall_mm(cfg, structural=True)
   r_pin = max(1.5, 3.0 * s)
   l_pin = max(2.2, min(5.0 * s, TOP_DECK_THICK_MM * s - w_min - 0.3))
   pins: list[Part] = []
   holes: list[Part] = []
-  for px, py in ((40.0 * s, -40.0 * s), (-40.0 * s, 40.0 * s)):
+  # Both pins on +Y timing side (matching 16 & 17) so 15 cannot be installed 180-deg backwards!
+  for px, py in ((40.0 * s, 40.0 * s), (-40.0 * s, 40.0 * s)):
     pin, hole = _build_pin_pair(
         cfg,
         radius_mm=r_pin,
@@ -671,10 +867,10 @@ def _timing_cover_pins_and_snaps(
 
 
 def _shroud_snap_joints(cfg: PrintKitConfig) -> list[_SnapJoint]:
-  """Build 4 +Y snap hooks on fan shroud standoff arms latching onto crankcase_left."""
+  """Build 4 high-retention +Y snap hooks on fan shroud standoff arms latching onto crankcase_left."""
   s = cfg.scale
-  l_snap = min(10.0, max(7.0, 16.0 * s))
-  w_snap = min(5.5, 11.0 * s)
+  l_snap = min(11.0, max(9.0, 20.0 * s))
+  w_snap = min(6.0, 12.0 * s)
   y_iface = -CASE_HALF_Y_MM * s
   return [
       _build_snap_joint(
@@ -684,6 +880,7 @@ def _shroud_snap_joints(cfg: PrintKitConfig) -> list[_SnapJoint]:
           root_origin=(ax * s, y_iface, az * s),
           z_dir=(0.0, 1.0, 0.0),
           x_dir=(1.0 if ax > 0 else -1.0, 0.0, 0.0),
+          retention_angle_deg=70.0,
       )
       for ax, az in SHROUD_ARM_XZ_MM
   ]
@@ -692,26 +889,29 @@ def _shroud_snap_joints(cfg: PrintKitConfig) -> list[_SnapJoint]:
 def _intake_pins_and_snaps(
     cfg: PrintKitConfig,
 ) -> Tuple[list[Part], list[Part], list[_SnapJoint]]:
-  """Build 2 alignment pins and 2 snap clips on +X head flange -> intake/carb unit."""
+  """Build 2 alignment pins and 2 Z=0-flush snap clips on +X head flange -> intake/carb unit."""
   s = cfg.scale
   r_pin = max(1.2, 2.5 * s)
   l_pin = max(2.0, min(4.0, 5.0 * s))
   pins: list[Part] = []
   holes: list[Part] = []
+  # Alignment pins sit on lower intake flange (Z_world = 20*s -> solid backing wall on 15).
   for py in (-22.0 * s, 22.0 * s):
     pin, hole = _build_pin_pair(
         cfg,
         radius_mm=r_pin,
         length_mm=l_pin,
-        origin=(INTAKE_START_X_MM * s, py, 43.0 * s),
+        origin=(INTAKE_START_X_MM * s, py, 20.0 * s),
         z_dir=(1.0, 0.0, 0.0),
         x_dir=(0.0, 0.0, 1.0),
     )
     pins.append(pin)
     holes.append(hole)
 
+  # Snap clips sit flush on Z_print = 0 (Z_world = HEAD_HEIGHT_Z_MM * s) -> ZERO horizontal overhang!
   l_snap = min(11.0, max(8.0, 16.0 * s))
-  w_snap = min(4.0, 9.0 * s)
+  w_snap = min(4.5, 9.0 * s)
+  z_clip_center = (HEAD_HEIGHT_Z_MM * s) - (HALF_FACTOR * w_snap)
   recess = max(0.0, l_snap - (INTAKE_FLANGE_THICK_X_MM * s - 0.5))
   x_root = INTAKE_START_X_MM * s - recess
   joints = [
@@ -719,12 +919,12 @@ def _intake_pins_and_snaps(
           cfg,
           beam_len_mm=l_snap,
           width_mm=w_snap,
-          root_origin=(x_root, sy, 19.5 * s),
+          root_origin=(x_root, sy, z_clip_center),
           z_dir=(1.0, 0.0, 0.0),
           x_dir=(0.0, 1.0 if sy > 0 else -1.0, 0.0),
           recess_depth_mm=recess,
       )
-      for sy in (-28.0 * s, 28.0 * s)
+      for sy in (-29.0 * s, 29.0 * s)
   ]
   return pins, holes, joints
 
@@ -759,7 +959,7 @@ def _build_crankcase_half(
   case_mid_z = HALF_FACTOR * (BLOCK_BASE_Z_MM + SUMP_SPLIT_Z_MM) * s
 
   spigot_wall = max(w_min, LINER_WALL_BASE_MM * s)
-  r_spigot_bore = BORE_RADIUS_MM * s + spigot_wall + r_slip
+  r_spigot_bore = BORE_RADIUS_MM * s + spigot_wall + r_slip + 0.15
 
   with BuildPart() as half_bp:
     with Locations((0.0, y_sign * HALF_FACTOR * case_half_y, case_mid_z)):
@@ -807,10 +1007,10 @@ def _build_crankcase_half(
         )
   cutters.append(spigot_bp.part)
 
-  # Teardrop main bushing pocket (|Y| in [25.5*s, 43*s]) + +Z anti-rotation key slot
+  # Teardrop main bushing pocket (|Y| in [25.5*s, 43*s]) matching 08's teardrop OD (poka-yoke!)
   r_pkt = MAIN_POCKET_RADIUS_MM * s + r_slip
   pkt_min_y = (MAIN_POCKET_MIN_Y_MM - 0.5) * s
-  pkt_max_y = MAIN_POCKET_MAX_Y_MM * s
+  pkt_max_y = MAIN_POCKET_MAX_Y_MM * s + (0.25 if is_right else 0.0)
   pkt_len = pkt_max_y - pkt_min_y
   pkt_mid_y = y_sign * HALF_FACTOR * (pkt_min_y + pkt_max_y)
   cutters.append(
@@ -819,17 +1019,11 @@ def _build_crankcase_half(
       )
   )
 
-  key_w = max(BUSHING_KEY_MIN_WIDTH_MM, BUSHING_KEY_WIDTH_BASE_MM * s) + 2.0 * r_slip
-  key_top_z = (CRANK_AXIS_Z_MM + MAIN_POCKET_RADIUS_MM) * s + max(BUSHING_KEY_MIN_HEIGHT_MM, BUSHING_KEY_HEIGHT_BASE_MM * s) + r_slip
-  key_bot_z = (CRANK_AXIS_Z_MM + MAIN_POCKET_RADIUS_MM - 2.0) * s
-  with BuildPart() as key_bp:
-    with Locations((0.0, pkt_mid_y, HALF_FACTOR * (key_top_z + key_bot_z))):
-      Box(key_w, pkt_len, key_top_z - key_bot_z)
-  cutters.append(key_bp.part)
-
-  # Teardrop main thru-bore (|Y| in [42.5*s, 52.5*s])
-  r_thru = MAIN_THRU_RADIUS_MM * s + r_run
-  thru_min_y = (MAIN_POCKET_MAX_Y_MM - 0.5) * s
+  # Asymmetric teardrop main thru-bore:
+  #   - Left (11): R = 15*s + r_run supporting 01's Ø30*s main journal all the way to Y=-52*s (anti-sag!)
+  #   - Right (12): R = 10*s + r_run supporting 02's Ø20*s timing shaft & BLOCKING backwards crank install!
+  r_thru = (MAIN_THRU_RIGHT_RADIUS_MM if is_right else MAIN_THRU_LEFT_RADIUS_MM) * s + r_run
+  thru_min_y = (MAIN_POCKET_MAX_Y_MM * s + 0.15) if is_right else ((MAIN_POCKET_MAX_Y_MM - 0.5) * s)
   thru_max_y = (CASE_HALF_Y_MM + 1.0) * s
   thru_len = thru_max_y - thru_min_y
   thru_mid_y = y_sign * HALF_FACTOR * (thru_min_y + thru_max_y)
@@ -861,13 +1055,7 @@ def _build_crankcase_half(
     with BuildPart() as bay_chamf_bp:
       extrude(bay_chamf_sk.sketch, amount=TIMING_TUNNEL_HALF_X_MM * s, both=True)
     cutters.append(bay_chamf_bp.part)
-    sock_len = (TIMING_TUNNEL_FLOOR_Y_MM - IDLER_SOCKET_START_Y_MM) * s + 0.5
-    sock_mid_y = IDLER_SOCKET_START_Y_MM * s + HALF_FACTOR * sock_len
-    cutters.append(
-        _teardrop_bore(_idler_pin_radius_mm(s) + r_slip, sock_len, axis="Y", crest_up_world=False).translate(
-            (0.0, sock_mid_y, _idler_z_mm(0, s))
-        )
-    )
+    cutters.append(_make_idler_socket_cutter(cfg, _idler_z_mm(0, s)))
 
     # Solid cosmetic sight-glass & oil-fill bosses on +X wall (plugged/non-hollow)
     for bz, br in ((-211.0 * s, 9.0 * s), (-114.0 * s, 10.0 * s)):
@@ -1059,12 +1247,28 @@ def _build_cylinder_block(
   block_h = -BLOCK_BASE_Z_MM * s
   spigot_h = (BLOCK_BASE_Z_MM - LINER_SPIGOT_BLOCK_BOT_Z_MM) * s
 
+  spigot_chamf = min(1.5, 0.35 * spigot_h, max(0.4, spigot_wall * 0.75))
+  spigot_bot_z = LINER_SPIGOT_BLOCK_BOT_Z_MM * s
+  spigot_cyl_h = max(0.5, spigot_h - spigot_chamf)
+
   add_solids: list[Part] = []
   with BuildPart() as barrel_bp:
     with Locations((0.0, 0.0, -HALF_FACTOR * block_h)):
       Cylinder(radius=r_barrel, height=block_h)
-    with Locations((0.0, 0.0, BLOCK_BASE_Z_MM * s - HALF_FACTOR * spigot_h + 0.5)):
-      Cylinder(radius=r_spigot, height=spigot_h + 0.5)
+    with Locations((0.0, 0.0, spigot_bot_z + spigot_chamf - 0.25)):
+      Cylinder(
+          radius=r_spigot,
+          height=spigot_cyl_h + 0.75,
+          align=(Align.CENTER, Align.CENTER, Align.MIN),
+      )
+    # 45-deg self-supporting lead-in chamfer at spigot bottom for smooth drop-in onto split crankcase
+    with Locations((0.0, 0.0, spigot_bot_z)):
+      Cone(
+          bottom_radius=max(bore_r + 0.25, r_spigot - spigot_chamf),
+          top_radius=r_spigot,
+          height=spigot_chamf + 0.1,
+          align=(Align.CENTER, Align.CENTER, Align.MIN),
+      )
     with Locations((0.0, flange_mid_y, -HALF_FACTOR * top_t)):
       Box(flange_w, flange_d, top_t)
     with Locations((0.0, flange_mid_y, -block_h + HALF_FACTOR * base_t)):
@@ -1145,14 +1349,8 @@ def _build_cylinder_block(
       Box(2.0 * TIMING_TUNNEL_HALF_X_MM * s, tun_d, block_h + 2.0)
   cutters.append(tun_bp.part)
 
-  # Idler-2 blind socket at Y in [43.5*s, 48.0*s]
-  sock_len = (TIMING_TUNNEL_FLOOR_Y_MM - IDLER_SOCKET_START_Y_MM) * s + 0.5
-  sock_mid_y = IDLER_SOCKET_START_Y_MM * s + HALF_FACTOR * sock_len
-  cutters.append(
-      _teardrop_bore(_idler_pin_radius_mm(s) + r_slip, sock_len, axis="Y", crest_up_world=False).translate(
-          (0.0, sock_mid_y, _idler_z_mm(1, s))
-      )
-  )
+  # Deepened Idler-2 blind socket + snap-detent pocket at Y in [41.0*s, 48.0*s]
+  cutters.append(_make_idler_socket_cutter(cfg, _idler_z_mm(1, s)))
 
   # Conrod big-end clearance arch scallops at spigot bottom (Z in [-105*s, -95*s], |Y| <= 13*s)
   arch_y_half = max(5.5, 13.0 * s)
@@ -1395,13 +1593,8 @@ def _build_cylinder_head(
       Box(2.0 * TIMING_TUNNEL_HALF_X_MM * s, tun_d, head_h + 4.0)
   cutters.append(tun_bp.part)
 
-  sock_len = (TIMING_TUNNEL_FLOOR_Y_MM - IDLER_SOCKET_START_Y_MM) * s + 0.5
-  sock_mid_y = IDLER_SOCKET_START_Y_MM * s + HALF_FACTOR * sock_len
-  cutters.append(
-      _teardrop_bore(_idler_pin_radius_mm(s) + r_slip, sock_len, axis="Y", crest_up_world=False).translate(
-          (0.0, sock_mid_y, _idler_z_mm(2, s))
-      )
-  )
+  # Deepened Idler-3 blind socket + snap-detent pocket at Y in [41.0*s, 48.0*s]
+  cutters.append(_make_idler_socket_cutter(cfg, _idler_z_mm(2, s)))
 
   # Snap/pin interfaces (cut relief slots before fusing recessed hooks!)
   add_solids: list[Part] = list(head_pins) + list(intake_pins)
@@ -1496,6 +1689,17 @@ def _build_cam_tower(
     cutters.append(
         _teardrop_bore(rocker_r, r_len, axis="Y", crest_up_world=False).translate(
             (rx, r_mid_y, ROCKER_PIVOT_Z_MM * s)
+        )
+    )
+    # Subtle front-bulkhead snap-detent groove retaining 28 (kit_rocker_shaft) against -Y walk-out
+    cutters.append(
+        _teardrop_detent_recess_y(
+            r_base=rocker_r,
+            r_groove=rocker_r + 0.12 + r_slip,
+            y_center=-25.0 * s,
+            half_flat_y=max(0.25, 0.4 * s) + r_slip,
+            z_center=ROCKER_PIVOT_Z_MM * s,
+            x_center=rx,
         )
     )
 
@@ -1630,9 +1834,10 @@ def _build_right_timing_cover(
 
 
 def _build_fan_shroud(cfg: PrintKitConfig, shroud_snaps: Sequence[_SnapJoint]) -> Part:
-  """Generate kit_fan_shroud with 4 +Y standoff snap arms clearing 80*s flywheel."""
+  """Generate kit_fan_shroud with 4 poka-yoke standoff arms & center crank pilot bearing boss."""
   s = cfg.scale
   w_min = min_printable_wall_mm(cfg, structural=True)
+  r_run = running_clearance_radial_mm(cfg)
 
   shroud_w = SHROUD_WIDTH_X_MM * s
   min_y = SHROUD_MIN_Y_MM * s
@@ -1642,8 +1847,8 @@ def _build_fan_shroud(cfg: PrintKitConfig, shroud_snaps: Sequence[_SnapJoint]) -
   shroud_h = (SHROUD_MAX_Z_MM - SHROUD_MIN_Z_MM) * s
   shroud_z = HALF_FACTOR * (SHROUD_MAX_Z_MM + SHROUD_MIN_Z_MM) * s
 
-  arm_w = max(2.0 * w_min, 8.0 * s)
-  arm_h = max(2.0 * w_min, 8.0 * s)
+  arm_w = max(2.2 * w_min, 9.0 * s)
+  arm_h = max(2.2 * w_min, 10.0 * s)
   case_front_y = -CASE_HALF_Y_MM * s
   arm_len = case_front_y - max_y
   arm_mid_y = max_y + HALF_FACTOR * arm_len - 0.25
@@ -1671,11 +1876,30 @@ def _build_fan_shroud(cfg: PrintKitConfig, shroud_snaps: Sequence[_SnapJoint]) -
         Box(x_hi - x_lo, shroud_d, z_hi - z_lo)
     add_solids.append(arm_bp.part)
 
+  # Center crank-nose pilot bearing hub boss (eliminates flywheel cantilever sag when clipped on!)
+  r_pilot_bore = (SHROUD_CENTER_HOLE_R_MM * s) + r_run
+  r_boss = max(r_pilot_bore + (2.0 * w_min), 12.0 * s)
+  boss_h = max(1.5, 4.0 * s)
+  with BuildPart() as boss_bp:
+    with Locations((0.0, max_y + HALF_FACTOR * boss_h - 0.25, CRANK_AXIS_Z_MM * s)):
+      Cylinder(radius=r_boss, height=boss_h + 0.5, rotation=(ROT_90_DEG, 0.0, 0.0))
+  add_solids.append(boss_bp.part)
+
   add_solids.extend(j.hook for j in shroud_snaps)
 
+  chamf = min(0.8, 0.25 * r_pilot_bore)
   with BuildPart() as hole_bp:
-    with Locations((0.0, shroud_y, CRANK_AXIS_Z_MM * s)):
-      Cylinder(radius=max(SHROUD_CENTER_HOLE_R_MM * s, 10.0 * s), height=shroud_d + 4.0, rotation=(ROT_90_DEG, 0.0, 0.0))
+    with Locations((0.0, shroud_y + HALF_FACTOR * boss_h, CRANK_AXIS_Z_MM * s)):
+      Cylinder(radius=r_pilot_bore, height=shroud_d + boss_h + 4.0, rotation=(ROT_90_DEG, 0.0, 0.0))
+    # 45-deg lead-in entry funnel on +Y face of pilot boss for easy nose engagement
+    with Locations((0.0, max_y + boss_h - chamf, CRANK_AXIS_Z_MM * s)):
+      Cone(
+          bottom_radius=r_pilot_bore,
+          top_radius=r_pilot_bore + chamf,
+          height=chamf + 0.1,
+          rotation=(-ROT_90_DEG, 0.0, 0.0),
+          align=(Align.CENTER, Align.CENTER, Align.MIN),
+      )
 
   return _apply_cut_list(_apply_fuse_list(shroud_bp.part, add_solids), [hole_bp.part])
 
