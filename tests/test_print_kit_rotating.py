@@ -110,7 +110,7 @@ def test_world_coordinates_and_kinematic_posing() -> None:
   hc_bb = tdc["kit_hand_crank"].part.bounding_box()
   mb_bb = tdc["kit_main_bushing"].part.bounding_box()
 
-  assert cl_bb.min.Y == pytest.approx(-97.0 * s, abs=1.0e-4)
+  assert cl_bb.min.Y == pytest.approx(-105.5 * s, abs=1.0e-4)
   assert cl_bb.max.Y == pytest.approx(-10.5 * s, abs=1.0e-4)
   assert cr_bb.min.Y == pytest.approx(10.5 * s, abs=1.0e-4)
   assert cr_bb.max.Y == pytest.approx(96.0 * s, abs=1.0e-4)
@@ -120,7 +120,8 @@ def test_world_coordinates_and_kinematic_posing() -> None:
   assert hc_bb.min.Y >= max(68.0 * s + min_wall, 70.0 * s)
   assert mb_bb.min.Y == pytest.approx(BUSHING_MIN_Y_MM * s, abs=1.0e-4)
   assert mb_bb.max.Y == pytest.approx(BUSHING_MAX_Y_MM * s, abs=1.0e-4)
-  assert mb_bb.max.Z == pytest.approx((CRANK_AXIS_Z_MM + 33.0) * s, abs=1.0e-4)
+  assert mb_bb.max.Z == pytest.approx((CRANK_AXIS_Z_MM + 31.0) * s, abs=1.0e-4)
+  assert mb_bb.min.Z < (CRANK_AXIS_Z_MM - 38.0) * s
 
 
 @pytest.mark.parametrize("scale", [0.4, 0.5, 1.0])

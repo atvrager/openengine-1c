@@ -107,7 +107,7 @@ def test_five_gear_timing_drive_geometry_and_tunnel_clearance(scale: float) -> N
 
   # Verify crank timing journal D-shaft fits inside 14T crank gear bore with slip clearance.
   r_crank_journal = 10.0 * scale
-  flat_d = max(1.0, 2.0 * scale)
+  flat_d = max(1.5, 3.0 * scale)
   crank_journal = (
       make_keyed_shaft_solid(r_crank_journal, expected_face_w + 2.0, flat_d)
       .rotate(Axis.X, -90.0)

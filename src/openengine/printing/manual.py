@@ -566,10 +566,14 @@ def _draw_inset_box(
     iax.plot([3.85, 6.55], [4.95, 4.95], color="black", linewidth=1.8)
     iax.annotate("", xy=(5.2, 7.1), xytext=(5.2, 5.2), arrowprops=dict(arrowstyle="-|>,head_width=0.3,head_length=0.35", lw=1.8, color="black"))
   elif mode == "bushing_key_up":
-    iax.add_patch(Circle((5.2, 3.4), 1.9, facecolor="white", edgecolor="black", linewidth=1.5))
-    iax.add_patch(Circle((5.2, 3.4), 1.05, facecolor="white", edgecolor="black", linewidth=1.5))
-    iax.add_patch(Rectangle((4.7, 5.2), 1.0, 0.75, facecolor="white", edgecolor="black", linewidth=1.5))
-    iax.annotate("", xy=(5.2, 7.3), xytext=(5.2, 6.0), arrowprops=dict(arrowstyle="-|>,head_width=0.3,head_length=0.35", lw=1.8, color="black"))
+    # Teardrop-keyed main bushing (08): pointed apex faces DOWN (-Z) into crankcase teardrop pocket
+    cx, cy, r_out = 5.2, 4.4, 1.85
+    angs = np.linspace(np.radians(-45.0), np.radians(225.0), 36)
+    pts = [(cx + r_out * float(np.cos(a)), cy + r_out * float(np.sin(a))) for a in angs]
+    pts.append((cx, cy - r_out * 1.414))
+    iax.add_patch(Polygon(pts, closed=True, facecolor="white", edgecolor="black", linewidth=1.6))
+    iax.add_patch(Circle((cx, cy), 1.0, facecolor="white", edgecolor="black", linewidth=1.5))
+    iax.annotate("", xy=(cx, 0.55), xytext=(cx, 1.7), arrowprops=dict(arrowstyle="-|>,head_width=0.3,head_length=0.35", lw=1.8, color="black"))
   elif mode == "flywheel_teeth_out":
     iax.add_patch(Circle((5.2, 3.8), 2.1, facecolor="white", edgecolor="black", linewidth=1.5))
     iax.add_patch(Circle((5.2, 3.8), 1.25, facecolor="white", edgecolor="black", linewidth=1.2, linestyle="--"))
