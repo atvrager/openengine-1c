@@ -1596,6 +1596,18 @@ def _build_cylinder_head(
   # Deepened Idler-3 blind socket + snap-detent pocket at Y in [41.0*s, 48.0*s]
   cutters.append(_make_idler_socket_cutter(cfg, _idler_z_mm(2, s)))
 
+  # Twin top-deck locating slots anchoring flat-printed serpentine valve springs (32)
+  spr_thick_x = max(2.0, min(5.0, 5.0 * s))
+  x_spr_mid = (TOWER_BAY_HALF_X_MM * s) - 0.35 - (HALF_FACTOR * spr_thick_x)
+  spr_w_y = 2.0 * ((TOWER_BAY_HALF_Y_MM * s) - 0.65)
+  foot_w = min(spr_w_y, max(4.0, 0.72 * spr_w_y))
+  foot_d = max(1.6, 4.0 * s)
+  for sx_sign in (-1.0, 1.0):
+    with BuildPart() as sslot_bp:
+      with Locations((sx_sign * x_spr_mid, 0.0, head_h - (HALF_FACTOR * (foot_d + 0.3)) + 0.25)):
+        Box(spr_thick_x + (2.0 * r_slip), foot_w + (2.0 * r_slip), foot_d + 0.8)
+    cutters.append(sslot_bp.part)
+
   # Snap/pin interfaces (cut relief slots before fusing recessed hooks!)
   add_solids: list[Part] = list(head_pins) + list(intake_pins)
   cutters.extend(tower_holes)
@@ -1604,15 +1616,16 @@ def _build_cylinder_head(
     if host == "cylinder_head":
       cutters.append(joint.pocket_cutter)
 
-  # Optional twin -Y valve viewing windows preserving center spark plug bridge
+  # Twin -Y valve/port viewing windows breaking cleanly into ports while preserving center plug bridge & guides
   if cfg.cutaway:
     z_bot = 10.0 * s
     z_top = 44.0 * s
-    y_cut_depth = 34.0 * s  # Y in [-62*s, -28*s]
-    for x_a, x_b in ((-40.0 * s, -14.0 * s), (14.0 * s, 40.0 * s)):
+    y_stop = -10.0 * s
+    y_cut_depth = 52.0 * s  # Y in [-62*s, -10*s] breaks open into R=14..16*s ports
+    for x_a, x_b in ((-40.0 * s, -15.0 * s), (15.0 * s, 40.0 * s)):
       w_win = x_b - x_a
       x_mid = HALF_FACTOR * (x_a + x_b)
-      drop = min(HALF_FACTOR * w_win, 0.35 * (z_top - z_bot))
+      drop = min(0.58 * w_win, 0.85 * (z_top - z_bot))
       with BuildSketch(Plane.XZ) as hwin_sk:
         Polygon([
             (x_a, z_top),
@@ -1623,7 +1636,7 @@ def _build_cylinder_head(
         ])
       with BuildPart() as hwin_bp:
         extrude(hwin_sk.sketch, amount=y_cut_depth)
-      cutters.append(hwin_bp.part.translate((0.0, -28.0 * s, 0.0)))
+      cutters.append(hwin_bp.part.translate((0.0, y_stop, 0.0)))
 
   return _apply_male_snaps(head_bp.part, list(head_snaps) + list(intake_snaps), cutters, add_solids)
 
@@ -1715,6 +1728,43 @@ def _build_cam_tower(
     if host == "cam_tower":
       cutters.append(joint.pocket_cutter)
 
+  # Tasteful arched viewing windows revealing serpentine springs (32), forked rockers (29), and cam lobes
+  if cfg.cutaway:
+    # Twin -Y front arched windows flanking cam bore & rocker shafts (<=41-deg self-supporting roofs)
+    for x_a, x_b in ((-43.0 * s, -26.0 * s), (26.0 * s, 43.0 * s)):
+      w_win = x_b - x_a
+      x_mid = HALF_FACTOR * (x_a + x_b)
+      zb, zt = 57.0 * s, 93.0 * s
+      drop = min(0.58 * w_win, 0.85 * (zt - zb))
+      with BuildSketch(Plane.XZ) as fwin_sk:
+        Polygon([
+            (x_a, zt),
+            (x_a, zb + drop),
+            (x_mid, zb),
+            (x_b, zb + drop),
+            (x_b, zt),
+        ])
+      with BuildPart() as fwin_bp:
+        extrude(fwin_sk.sketch, amount=16.0 * s)
+      cutters.append(fwin_bp.part.translate((0.0, -16.0 * s, 0.0)))
+
+    # Twin +-X side arched windows directly over the flexing serpentine springs & forked rocker tips
+    for x_off in (-60.0 * s, 43.0 * s):
+      ya, yb = -13.0 * s, 13.0 * s
+      zb, zt = 57.0 * s, 86.0 * s
+      drop = min(0.58 * (yb - ya), 0.85 * (zt - zb))
+      with BuildSketch(Plane.YZ) as swin_sk:
+        Polygon([
+            (ya, zt),
+            (ya, zb + drop),
+            (0.0, zb),
+            (yb, zb + drop),
+            (yb, zt),
+        ])
+      with BuildPart() as swin_bp:
+        extrude(swin_sk.sketch, amount=17.0 * s)
+      cutters.append(swin_bp.part.translate((x_off, 0.0, 0.0)))
+
   return _apply_cut_list(_apply_fuse_list(tower_bp.part, add_solids), cutters)
 
 
@@ -1758,6 +1808,25 @@ def _build_cam_cover(
     with Locations((0.0, pkt_min_y + HALF_FACTOR * pkt_d, cav_mid_z)):
       Box(2.0 * TIMING_POCKET_HALF_X_MM * s, pkt_d, cav_h)
   cutters.append(tim_cav_bp.part)
+
+  if cfg.cutaway:
+    # Overhead chamfered skylight revealing cam lobes & full-hub rockers (prints flat on bed, 0% overhang)
+    ch = 4.0 * s
+    xa, xb, ya, yb = -39.0 * s, 39.0 * s, -13.5 * s, 13.5 * s
+    with BuildSketch(Plane.XY) as sky_sk:
+      Polygon([
+          (xa + ch, ya),
+          (xb - ch, ya),
+          (xb, ya + ch),
+          (xb, yb - ch),
+          (xb - ch, yb),
+          (xa + ch, yb),
+          (xa, yb - ch),
+          (xa, ya + ch),
+      ])
+    with BuildPart() as sky_bp:
+      extrude(sky_sk.sketch, amount=30.0 * s)
+    cutters.append(sky_bp.part.translate((0.0, 0.0, 110.0 * s)))
 
   return _apply_male_snaps(cover_bp.part, cover_snaps, cutters, cover_pins)
 
@@ -1817,12 +1886,25 @@ def _build_right_timing_cover(
     cutters.append(sock_bp.part)
 
   if cfg.cutaway:
-    slot_bot = -128.0 * s
-    slot_top = 96.0 * s
-    with BuildPart() as slot_bp:
-      with Locations((0.0, cover_y, HALF_FACTOR * (slot_bot + slot_top))):
-        Box(64.0 * s, cover_d + 4.0, slot_top - slot_bot)
-    cutters.append(slot_bp.part)
+    # Twin tall gear-viewing windows preserving solid center spine (X in [-10.5*s, +10.5*s]) for all 3 idler sockets
+    slot_bot = -174.0 * s
+    slot_top = 92.0 * s
+    ch = 4.0 * s
+    for x_a, x_b in ((-36.0 * s, -10.5 * s), (10.5 * s, 36.0 * s)):
+      with BuildSketch(Plane.XZ) as slot_sk:
+        Polygon([
+            (x_a + ch, slot_bot),
+            (x_b - ch, slot_bot),
+            (x_b, slot_bot + ch),
+            (x_b, slot_top - ch),
+            (x_b - ch, slot_top),
+            (x_a + ch, slot_top),
+            (x_a, slot_top - ch),
+            (x_a, slot_bot + ch),
+        ])
+      with BuildPart() as slot_bp:
+        extrude(slot_sk.sketch, amount=cover_d + 6.0, both=True)
+      cutters.append(slot_bp.part.translate((0.0, cover_y, 0.0)))
 
   add_solids: list[Part] = [pin for _, pin, _ in timing_pins]
   return _apply_male_snaps(
@@ -1901,7 +1983,26 @@ def _build_fan_shroud(cfg: PrintKitConfig, shroud_snaps: Sequence[_SnapJoint]) -
           align=(Align.CENTER, Align.CENTER, Align.MIN),
       )
 
-  return _apply_cut_list(_apply_fuse_list(shroud_bp.part, add_solids), [hole_bp.part])
+  shroud_cutters: list[Part] = [hole_bp.part]
+  if cfg.cutaway:
+    # 4 spoked cooling-grille cutouts around pilot bearing boss (diagonal spokes carry arm load to center hub)
+    r_in_g = 17.5 * s
+    for c_deg, r_out_g in ((0.0, 48.0 * s), (90.0, 52.0 * s), (180.0, 48.0 * s), (270.0, 41.0 * s)):
+      a0, a1 = math.radians(c_deg - 27.0), math.radians(c_deg + 27.0)
+      pts = []
+      for k in range(13):
+        ang = a0 + ((a1 - a0) * k / 12)
+        pts.append((r_in_g * math.cos(ang), (CRANK_AXIS_Z_MM * s) + (r_in_g * math.sin(ang))))
+      for k in range(12, -1, -1):
+        ang = a0 + ((a1 - a0) * k / 12)
+        pts.append((r_out_g * math.cos(ang), (CRANK_AXIS_Z_MM * s) + (r_out_g * math.sin(ang))))
+      with BuildSketch(Plane.XZ) as vent_sk:
+        Polygon(pts)
+      with BuildPart() as vent_bp:
+        extrude(vent_sk.sketch, amount=shroud_d + 6.0, both=True)
+      shroud_cutters.append(vent_bp.part.translate((0.0, shroud_y, 0.0)))
+
+  return _apply_cut_list(_apply_fuse_list(shroud_bp.part, add_solids), shroud_cutters)
 
 
 def _build_intake_carb_unit(
@@ -2115,7 +2216,7 @@ def build_kit_housings_parts(cfg: PrintKitConfig) -> Dict[str, KitPart]:
           quantity=1,
           category="housings",
           preferred_rotation_xyz_deg=(ROT_180_DEG, 0.0, 0.0),
-          notes="SOHC cam tower w/ teardrop cam bores & rocker shaft pockets",
+          notes=f"SOHC cam tower w/ teardrop cam bores & rocker shaft pockets{cut_note}",
       ),
       "kit_cam_cover": KitPart(
           name="kit_cam_cover",
@@ -2123,7 +2224,7 @@ def build_kit_housings_parts(cfg: PrintKitConfig) -> Dict[str, KitPart]:
           quantity=1,
           category="housings",
           preferred_rotation_xyz_deg=(ROT_180_DEG, 0.0, 0.0),
-          notes="Extended rear SOHC cam cover w/ 4 tool-free side snaps",
+          notes=f"Extended rear SOHC cam cover w/ 4 tool-free side snaps{cut_note}",
       ),
       "kit_right_timing_cover": KitPart(
           name="kit_right_timing_cover",
@@ -2139,7 +2240,7 @@ def build_kit_housings_parts(cfg: PrintKitConfig) -> Dict[str, KitPart]:
           quantity=1,
           category="housings",
           preferred_rotation_xyz_deg=(ROT_90_DEG, 0.0, 0.0),
-          notes="Flywheel cooling shroud w/ 4 standoff snap arms clearing 80*s flywheel",
+          notes=f"Flywheel cooling shroud w/ 4 standoff snap arms & pilot bearing boss{cut_note}",
       ),
       "kit_intake_carb_unit": KitPart(
           name="kit_intake_carb_unit",

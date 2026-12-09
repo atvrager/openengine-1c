@@ -59,6 +59,8 @@ def test_slide_on_assembly_paths_zero_ship_in_a_bottle(baked_asm_05x: dict[str, 
       ("10 hand crank onto 02 from +Y", "kit_hand_crank", "kit_crank_right", (0, 1, 0), range(0, 18, 2), 1.5),
       ("28 rocker shaft into 29 rocker from -Y", "kit_rocker_shaft_intake", "kit_rocker_arm_intake", (0, 1, 0), range(-26, 1, 3), 0.02),
       ("23 idler gear onto 25 pin from +Y", "kit_timing_gear_idler_24t_1", "kit_timing_idler_pin_1", (0, 1, 0), range(0, 14, 2), 0.02),
+      ("30 intake valve upward through 15 head guide", "kit_valve_intake", "kit_cylinder_head", (math.sin(math.radians(15.0)), 0, math.cos(math.radians(15.0))), range(-32, 1, 4), 0.02),
+      ("32 serpentine spring foot into 15 deck slot", "kit_valve_spring_intake", "kit_cylinder_head", (0, 0, 1), range(0, 10, 2), 0.02),
   )
   for label, mv_key, st_key, axis_vec, steps, tol in slide_cases:
     hits = []
@@ -83,6 +85,20 @@ def test_slide_on_assembly_paths_zero_ship_in_a_bottle(baked_asm_05x: dict[str, 
       _ivol(_shift_baked(b["kit_rocker_shaft_intake"], 0.0, -dy, 0.0), b["kit_cam_tower"])
       for dy in (0.5, 1.0, 1.5, 2.0)
   ) > 0.1
+
+  # Verify 29 full-bay rocker hub is axially locked inside 16 tower bay (<= 0.5 mm axial play)
+  rk_bb = b["kit_rocker_arm_intake"].bounding_box()
+  assert rk_bb.min.Y <= -8.4 and rk_bb.max.Y >= 8.4
+  assert _ivol(_shift_baked(b["kit_rocker_arm_intake"], 0.0, 1.0, 0.0), b["kit_cam_tower"]) > 5.0
+  assert _ivol(_shift_baked(b["kit_rocker_arm_intake"], 0.0, -1.0, 0.0), b["kit_cam_tower"]) > 5.0
+
+  # Verify 29 U-fork positively captures 30 valve top pull-up button cap (blocks valve drop-out!)
+  sin15, cos15 = math.sin(math.radians(15.0)), math.cos(math.radians(15.0))
+  assert _ivol(b["kit_rocker_arm_intake"], b["kit_valve_intake"]) <= 1e-3
+  assert max(
+      _ivol(_shift_baked(b["kit_valve_intake"], -d * sin15, 0.0, -d * cos15), b["kit_rocker_arm_intake"])
+      for d in (2.0, 3.0, 4.0)
+  ) > 0.5
 
 
 def test_full_kit_poka_yoke_blocks_every_wrong_way_orientation(baked_asm_05x: dict[str, Part]) -> None:
@@ -141,6 +157,12 @@ def test_support_free_refinements_at_05x_petg() -> None:
       "kit_timing_idler_pin_1",
       "kit_camshaft_core",
       "kit_rocker_shaft_intake",
+      "kit_rocker_arm_intake",
+      "kit_valve_intake",
+      "kit_valve_spring_intake",
+      "kit_spring_retainer_intake",
+      "kit_cam_cover",
+      "kit_right_timing_cover",
   )
   for key in expected_support_free:
     kp = asm[key]

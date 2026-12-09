@@ -41,6 +41,7 @@ from openengine.printing.primitives import (
     make_compliant_wave_spring,
     make_keyed_bore_cutter,
     make_keyed_shaft_solid,
+    make_teardrop_bore_cutter,
 )
 from openengine.printing.tolerances import (
     KitPart,
@@ -121,12 +122,16 @@ ROCKER_SHAFT_FLANGE_T_1TO1_MM: float = 1.5
 ROCKER_SHAFT_MAX_Y_1TO1_MM: float = 25.4
 ROCKER_DETENT_BUMP_MM: float = 0.12
 ROCKER_TOWER_FRONT_Y_1TO1_MM: float = -30.0
+ROCKER_TOWER_BAY_HALF_X_1TO1_MM: float = 45.0
+ROCKER_TOWER_BAY_HALF_Y_1TO1_MM: float = 17.5
 ROCKER_THICK_Y_1TO1_MM: float = 9.0
 ROCKER_BOSS_R_1TO1_MM: float = 5.5
 ROCKER_RATIO: float = 1.15
 ROCKER_CONTACT_SCALE: float = 1.05
+ROCKER_CAM_LASH_MM: float = 0.28
 
-# Poppet valves, compliant wave springs, and snap retainers.
+# Poppet valves, flat-printed compliant serpentine leaf springs, and snap retainers.
+HEAD_TOP_DECK_Z_1TO1_MM: float = 52.0
 VALVE_IN_X_1TO1_MM: float = 16.0
 VALVE_EX_X_1TO1_MM: float = -16.0
 VALVE_SEAT_Z_1TO1_MM: float = 6.0
@@ -140,26 +145,27 @@ VALVE_MARGIN_1TO1_MM: float = 0.8
 VALVE_SEAT_H_MIN_MM: float = 0.8
 VALVE_SEAT_H_1TO1_MM: float = 1.8
 VALVE_NECK_BLEND_1TO1_MM: float = 8.0
-VALVE_STEM_LEN_1TO1_MM: float = 76.0
-VALVE_RETAINER_TOP_S_1TO1_MM: float = 73.5
+VALVE_RETAINER_BOT_S_1TO1_MM: float = 70.0
 
-SPRING_POCKET_INBOARD_X_1TO1_MM: float = 17.326
-SPRING_OFFSET_S_1TO1_MM: float = 40.5
-SPRING_MIN_RADIAL_CLEAR_MM: float = 0.90
-SPRING_INNER_R_1TO1_MM: float = 5.8
-SPRING_OUTER_R_1TO1_MM: float = 8.9
-SPRING_OUTER_MAX_SCALE_R_MM: float = 10.4
-SPRING_TOP_GAP_MM: float = 0.05
-SPRING_MIN_ACTIVE_HEIGHT_MM: float = 5.0
+SPRING_THICK_X_MIN_MM: float = 2.0
+SPRING_THICK_X_MAX_MM: float = 5.0
+SPRING_THICK_X_1TO1_MM: float = 5.0
+SPRING_WALL_CLEAR_MM: float = 0.35
+SPRING_BAY_Y_CLEAR_MM: float = 0.65
+SPRING_FOOT_RATIO: float = 0.72
+SPRING_FOOT_DEPTH_MIN_MM: float = 1.6
+SPRING_FOOT_DEPTH_1TO1_MM: float = 4.0
+SPRING_LEAF_T_MIN_MM: float = 0.75
+SPRING_LEAF_T_1TO1_MM: float = 1.6
+SPRING_SERPENTINE_BARS: int = 4
+SPRING_MIN_ACTIVE_HEIGHT_MM: float = 4.2
 
-RETAINER_FLANGE_MIN_H_MM: float = 1.4
-RETAINER_FLANGE_H_1TO1_MM: float = 2.0
-RETAINER_STEP_MIN_H_MM: float = 1.0
-RETAINER_STEP_H_1TO1_MM: float = 2.5
+RETAINER_FLANGE_MIN_H_MM: float = 1.6
+RETAINER_FLANGE_H_1TO1_MM: float = 3.4
 RETAINER_PINCH_MM: float = 0.06
 VALVE_GROOVE_AXIAL_CLEAR_MM: float = 0.10
-VALVE_NECK_MIN_R_MM: float = 1.15
-VALVE_NECK_MIN_STEP_MM: float = 0.55
+VALVE_NECK_MIN_R_MM: float = 1.05
+VALVE_NECK_MIN_STEP_MM: float = 0.65
 
 HALF_FACTOR: float = 0.5
 ROT_90_DEG: float = 90.0
@@ -587,71 +593,209 @@ def _cached_rocker_shaft_local(s: float, r_slip: float) -> tuple[Part, float]:
 
 
 @functools.lru_cache(maxsize=8)
-def _cached_rocker_arm_intake(s: float, r_run: float, min_wall: float) -> Part:
-  """Cached intake-side rocker arm built cleanly with unified boss/bridge sketch (zero seams)."""
+def _cached_rocker_arm_intake(
+    s: float,
+    r_run: float,
+    min_wall: float,
+    fx0: float,
+    fz0: float,
+    fork_t_z: float,
+    r_neck: float,
+    r_cap: float,
+) -> Part:
+  """Cached full-bay-hub SOHC rocker arm with teardrop bore and positive-capture U-fork.
+
+  Extends the cylindrical pivot hub across the entire cam tower inner bay so the rocker is
+  axially locked over its cam lobe with zero extra spacer parts, while remaining 180-deg
+  Z-symmetric (identical STL for intake & exhaust). Prints top-spine down ``(180, 0, 0)``
+  with 0% overhang and zero supports.
+  """
   shaft_r = max(ROCKER_SHAFT_MIN_R_MM, ROCKER_SHAFT_R_1TO1_MM * s)
   bore_r = shaft_r + r_run
   boss_r = max(ROCKER_BOSS_R_1TO1_MM * s, bore_r + min_wall + 0.15)
 
-  pivot_x = ROCKER_PIVOT_X_1TO1_MM * s
-  pivot_y = CAM_INTAKE_Y_1TO1_MM * s
-  pivot_z = ROCKER_PIVOT_Z_1TO1_MM * s
+  px = ROCKER_PIVOT_X_1TO1_MM * s
+  py_cam = CAM_INTAKE_Y_1TO1_MM * s
+  pz = ROCKER_PIVOT_Z_1TO1_MM * s
   thick_y = ROCKER_THICK_Y_1TO1_MM * s
+  hub_half_y = (ROCKER_TOWER_BAY_HALF_Y_1TO1_MM * s) - r_run
 
-  body_plane = Plane(origin=(0.0, pivot_y, 0.0), x_dir=(1.0, 0.0, 0.0), z_dir=(0.0, -1.0, 0.0))
-  with BuildPart() as body_bp:
-    with BuildSketch(body_plane):
-      with Locations((pivot_x, pivot_z)):
+  # Flat print-bed spine plane at Z_top = pz + boss_r with 45-deg hub tangents (0% overhang).
+  z_bed = pz + boss_r
+  r_pad = 2.6 * s
+  z_pad_c = ((CAM_AXIS_Z_MM + CAM_BASE_R_1TO1_MM) * s) + ROCKER_CAM_LASH_MM + r_pad
+  bridge_t = max(2.0, 4.6 * s)
+
+  sh = boss_r / math.sqrt(2.0)
+  z_hub_top_x = sh + (z_bed - (pz + sh))
+  with BuildPart() as hub_bp:
+    with BuildSketch(Plane(origin=(0.0, 0.0, 0.0), x_dir=(1.0, 0.0, 0.0), z_dir=(0.0, -1.0, 0.0))):
+      with Locations((px, pz)):
         Circle(radius=boss_r)
-      with Locations((HALF_FACTOR * pivot_x, pivot_z + (4.0 * s))):
-        Rectangle(pivot_x, 5.0 * s)
-      with Locations((0.0, (93.4 + 6.5) * s)):
-        Rectangle(5.2 * s, 7.0 * s)
-      with Locations((0.0, (93.4 + 2.6) * s)):
-        Circle(radius=2.6 * s)
+      Polygon([
+          (px - sh, pz + sh),
+          (px - z_hub_top_x, z_bed),
+          (px + z_hub_top_x, z_bed),
+          (px + sh, pz + sh),
+          (px, pz),
+      ])
+    extrude(amount=hub_half_y, both=True)
+
+  # High horizontal bridge flush with z_bed + vertical cam follower pad stem clearing cam lobe peak.
+  body_plane = Plane(origin=(0.0, py_cam, 0.0), x_dir=(1.0, 0.0, 0.0), z_dir=(0.0, -1.0, 0.0))
+  with BuildPart() as cam_bp:
+    with BuildSketch(body_plane):
+      with Locations((HALF_FACTOR * (px - r_pad), z_bed - (HALF_FACTOR * bridge_t))):
+        Rectangle(px + r_pad, bridge_t)
+      stem_h = z_bed - z_pad_c
+      with Locations((0.0, z_pad_c + (HALF_FACTOR * stem_h))):
+        Rectangle(2.0 * r_pad, stem_h)
+      with Locations((0.0, z_pad_c)):
+        Circle(radius=r_pad)
     extrude(amount=HALF_FACTOR * thick_y, both=True)
 
-  tip_x = 35.67 * s
-  tip_z = 80.3 * s
-  arm_dir = (0.65, 0.45, -0.60)
-  with BuildPart() as arm_bp:
-    with BuildSketch(Plane(origin=(pivot_x, pivot_y, pivot_z), z_dir=arm_dir)):
-      Rectangle(8.0 * s, 8.0 * s)
-    with BuildSketch(Plane(origin=(tip_x, 0.0, tip_z + (3.0 * s)), z_dir=arm_dir)):
-      Rectangle(7.0 * s, 7.0 * s)
-    loft()
-    with Locations((tip_x, 0.0, tip_z + (2.0 * s))):
-      Cylinder(radius=3.5 * s, height=4.0 * s)
+  # Outboard positive-capture U-fork centered at Y=0 straddling the valve neck groove.
+  slot_half_y = r_neck + r_run + 0.05
+  cap_clear_y = r_cap + r_run + 0.25
+  ledge_w = max(0.3, cap_clear_y - slot_half_y)
+  ledge_bevel_z = 1.15 * ledge_w  # 41-deg self-supporting bevel on +Z_world tine faces
+  outer_wall_t = max(1.2, 2.4 * s)
+  fork_half_y = cap_clear_y + outer_wall_t
 
-  with BuildPart() as bore_bp:
-    with Locations((pivot_x, pivot_y, pivot_z)):
-      Cylinder(radius=bore_r, height=thick_y + CUT_MARGIN_MM, rotation=(ROT_90_DEG, 0.0, 0.0))
+  z_fork_top = fz0 + (HALF_FACTOR * fork_t_z)
+  z_fork_bot = fz0 - (HALF_FACTOR * fork_t_z)
+  z_bevel_top = z_fork_top + ledge_bevel_z
+  # Keep bottom inboard fork edge clear of opposite cam lobe nose at full peak lift.
+  x_fork_in = fx0 - (0.55 * r_neck)
+  x_fork_out = min((ROCKER_TOWER_BAY_HALF_X_1TO1_MM - 0.8) * s, fx0 + max(3.0, 6.8 * s))
+  # Top 41-deg self-supporting ramp from hub bed plane down to outer fork tip.
+  x_hub_top = max(px + (0.2 * boss_r), x_fork_out - (0.88 * (z_bed - z_bevel_top)))
+  ramp_span_x = max(1.0, x_fork_out - x_hub_top)
 
-  arm = Part(body_bp.part.fuse(arm_bp.part).cut(bore_bp.part).wrapped)
+  def _z_ramp(x_val: float) -> float:
+    if x_val <= x_hub_top:
+      return z_bed
+    return z_bevel_top + (((x_fork_out - x_val) / ramp_span_x) * (z_bed - z_bevel_top))
+
+  # Convex, strictly non-self-intersecting cam-clearing arm profile across all scales (0.4..1.0).
+  min_arm_z = max(1.6, 3.2 * s)
+  x_elbow = min(x_fork_in - (0.8 * s), px + (0.55 * (x_fork_in - px)))
+  z_elbow = min(_z_ramp(x_elbow) - min_arm_z, pz - (0.15 * boss_r))
+  z_hub_bot = min(z_elbow, pz - (0.25 * boss_r))
+
+  arm_solids: list[Part] = []
+  # Inner connecting web slightly inset in Y (avoids coplanar T-edge seam with outer gusset walls).
+  x_bridge_end = max(x_elbow + (0.5 * s), min(x_fork_in, fx0 - r_cap - r_run - 0.2))
+  z_bridge_top = _z_ramp(x_bridge_end) - 0.05
+  z_bridge_bot = min(z_bridge_top - min_arm_z, z_elbow)
+  with BuildPart() as bridge_bp:
+    with BuildSketch(Plane.XZ):
+      Polygon([
+          (px, z_bed - 0.02),
+          (min(x_hub_top, x_bridge_end - 0.2), z_bed - 0.02),
+          (x_bridge_end, z_bridge_top),
+          (x_bridge_end, z_bridge_bot),
+          (px + (0.3 * boss_r), z_hub_bot),
+      ])
+    extrude(amount=cap_clear_y + (0.4 * outer_wall_t), both=True)
+  arm_solids.append(bridge_bp.part)
+
+  for y_sgn in (-1.0, 1.0):
+    y_mid = y_sgn * HALF_FACTOR * (cap_clear_y + fork_half_y)
+    with BuildPart() as wall_bp:
+      with BuildSketch(Plane(origin=(0.0, y_mid, 0.0), x_dir=(1.0, 0.0, 0.0), z_dir=(0.0, -1.0, 0.0))):
+        Polygon([
+            (px, z_bed),
+            (x_hub_top, z_bed),
+            (x_fork_out, z_bevel_top),
+            (x_fork_out, z_fork_bot),
+            (x_fork_in, z_fork_bot),
+            (x_elbow, z_elbow),
+            (px + (0.3 * boss_r), z_hub_bot),
+        ])
+      extrude(amount=HALF_FACTOR * outer_wall_t, both=True)
+    arm_solids.append(wall_bp.part)
+
+    with BuildPart() as tine_bp:
+      with BuildSketch(Plane.YZ.offset(x_fork_in)):
+        Polygon([
+            (y_sgn * slot_half_y, z_fork_bot),
+            (y_sgn * (cap_clear_y + (0.5 * outer_wall_t)), z_fork_bot),
+            (y_sgn * (cap_clear_y + (0.5 * outer_wall_t)), z_bevel_top - 0.02),
+            (y_sgn * cap_clear_y, z_bevel_top - 0.02),
+            (y_sgn * slot_half_y, z_fork_top),
+        ])
+      extrude(amount=x_fork_out - x_fork_in)
+    arm_solids.append(tine_bp.part)
+
+  # 45-deg teardrop pivot bore (crest pointing -Z_world = +Z_build when printed (180, 0, 0)).
+  bore_cut = (
+      make_teardrop_bore_cutter(bore_r, (2.0 * hub_half_y) + CUT_MARGIN_MM, axis="Y")
+      .rotate(Axis.Y, ROT_180_DEG)
+      .translate((px, 0.0, pz))
+  )
+
+  arm = Part(hub_bp.part.fuse(cam_bp.part, *arm_solids).cut(bore_cut).wrapped)
   return _ensure_single_part(arm, "kit_rocker_arm")
 
 
-def _build_base_rocker_arm_intake(cfg: PrintKitConfig) -> Part:
-  """Return cached intake-side rocker arm at rest with printable thickened pivot boss."""
+def _build_base_rocker_arm_intake(cfg: PrintKitConfig, specs: dict[str, float]) -> Part:
+  """Return cached intake-side full-hub forked rocker arm at rest."""
   return _cached_rocker_arm_intake(
       cfg.scale,
       running_clearance_radial_mm(cfg),
       min_printable_wall_mm(cfg),
+      round(specs["fx0"], 4),
+      round(specs["fz0"], 4),
+      round(specs["fork_t_z"], 4),
+      round(specs["r_neck"], 4),
+      round(specs["r_cap"], 4),
   )
+
+
+def _solve_rocker_angle_deg(specs: dict[str, float], lift_mm: float) -> float:
+  """Solve exact rocker pivot rotation so the U-fork tracks valve lift along the inclined stem."""
+  if lift_mm <= 1.0e-6:
+    return 0.0
+  s = specs["s"]
+  px = ROCKER_PIVOT_X_1TO1_MM * s
+  pz = ROCKER_PIVOT_Z_1TO1_MM * s
+  fx0 = specs["fx0"]
+  fz0 = specs["fz0"]
+  dfx = fx0 - px
+  dfz = fz0 - pz
+  sin_t = math.sin(math.radians(VALVE_TILT_DEG))
+  cos_t = math.cos(math.radians(VALVE_TILT_DEG))
+
+  lo, hi = 0.0, 42.0
+  for _ in range(36):
+    mid = HALF_FACTOR * (lo + hi)
+    rad = math.radians(mid)
+    fx = px + (dfx * math.cos(rad)) + (dfz * math.sin(rad))
+    fz = pz - (dfx * math.sin(rad)) + (dfz * math.cos(rad))
+    v_lift = -(((fx - fx0) * sin_t) + ((fz - fz0) * cos_t))
+    if v_lift < lift_mm:
+      lo = mid
+    else:
+      hi = mid
+  return HALF_FACTOR * (lo + hi)
 
 
 def _pose_rocker_arm(
     base_intake_arm: Part,
-    s: float,
+    specs: dict[str, float],
     is_intake: bool,
-    valve_lift_1to1_mm: float,
+    lift_mm: float,
     label: str,
 ) -> Part:
-  """Pose the canonical rocker arm to intake or exhaust side at current valve lift."""
-  alpha_deg = math.degrees(math.asin(min(1.0, max(-1.0, (valve_lift_1to1_mm / ROCKER_RATIO) / ROCKER_PIVOT_X_1TO1_MM))))
-  rot_deg = alpha_deg * ROCKER_CONTACT_SCALE
+  """Pose the canonical full-hub forked rocker arm to intake or exhaust side at current lift."""
+  s = specs["s"]
+  rot_deg = _solve_rocker_angle_deg(specs, lift_mm)
   if is_intake:
-    posed = base_intake_arm.rotate(Axis((ROCKER_PIVOT_X_1TO1_MM * s, 0.0, ROCKER_PIVOT_Z_1TO1_MM * s), (0.0, 1.0, 0.0)), rot_deg)
+    posed = base_intake_arm.rotate(
+        Axis((ROCKER_PIVOT_X_1TO1_MM * s, 0.0, ROCKER_PIVOT_Z_1TO1_MM * s), (0.0, 1.0, 0.0)),
+        rot_deg,
+    )
   else:
     posed = base_intake_arm.rotate(Axis.Z, ROT_180_DEG).rotate(
         Axis((-ROCKER_PIVOT_X_1TO1_MM * s, 0.0, ROCKER_PIVOT_Z_1TO1_MM * s), (0.0, 1.0, 0.0)),
@@ -661,53 +805,86 @@ def _pose_rocker_arm(
 
 
 def _valve_and_spring_specs(cfg: PrintKitConfig) -> dict[str, float]:
-  """Compute consistent clamped valve stem, neck groove, wave spring, and retainer dimensions."""
+  """Compute consistent clamped valve stem, fork groove, serpentine leaf spring, and retainer specs."""
   s = cfg.scale
   r_run = running_clearance_radial_mm(cfg)
   r_slip = slip_clearance_radial_mm(cfg)
-  min_wall = min_printable_wall_mm(cfg)
-
-  r_stem = HALF_FACTOR * max(VALVE_STEM_MIN_D_MM, VALVE_STEM_D_1TO1_MM * s)
-  margin = max(VALVE_MARGIN_MIN_MM, VALVE_MARGIN_1TO1_MM * s)
-  seat_h = max(VALVE_SEAT_H_MIN_MM, VALVE_SEAT_H_1TO1_MM * s)
-  stem_len = VALVE_STEM_LEN_1TO1_MM * s
-
-  ret_flange_h = max(RETAINER_FLANGE_MIN_H_MM, RETAINER_FLANGE_H_1TO1_MM * s)
-  ret_step_h = max(RETAINER_STEP_MIN_H_MM, RETAINER_STEP_H_1TO1_MM * s)
-  s_ret_top = VALVE_RETAINER_TOP_S_1TO1_MM * s
-  s_flange_bot = s_ret_top - ret_flange_h
-  s_ret_bot = s_flange_bot - ret_step_h
-
-  r_neck = max(VALVE_NECK_MIN_R_MM, r_stem - max(VALVE_NECK_MIN_STEP_MM, 0.30 * r_stem))
-
-  r_spring_in = max(r_stem + r_run + SPRING_MIN_RADIAL_CLEAR_MM, SPRING_INNER_R_1TO1_MM * s)
-  target_r_out = (10.0 * s) if s < 0.8 else (SPRING_OUTER_R_1TO1_MM * s)
-  r_spring_out = min(SPRING_OUTER_MAX_SCALE_R_MM * s, max(r_spring_in + max(min_wall, 1.2), target_r_out))
-
-  # Ensure spring bottom clears cylinder_head's vertical spring pocket inboard wall at small scales.
   sin_t = math.sin(math.radians(VALVE_TILT_DEG))
   cos_t = math.cos(math.radians(VALVE_TILT_DEG))
-  s_min_inboard = ((SPRING_POCKET_INBOARD_X_1TO1_MM * s) + (r_spring_out * cos_t) - (VALVE_IN_X_1TO1_MM * s)) / sin_t
-  s_spring_bot = max(SPRING_OFFSET_S_1TO1_MM * s, s_min_inboard + 0.2)
-  spring_installed_h = (s_flange_bot - SPRING_TOP_GAP_MM) - s_spring_bot
+
+  r_stem = HALF_FACTOR * max(VALVE_STEM_MIN_D_MM, VALVE_STEM_D_1TO1_MM * s)
+  r_neck = max(VALVE_NECK_MIN_R_MM, r_stem - max(VALVE_NECK_MIN_STEP_MM, 0.36 * r_stem))
+  # Top pull-up drive button matches r_stem so the valve inserts cleanly up through the head guide!
+  r_cap = r_stem
+  margin = max(VALVE_MARGIN_MIN_MM, VALVE_MARGIN_1TO1_MM * s)
+  seat_h = max(VALVE_SEAT_H_MIN_MM, VALVE_SEAT_H_1TO1_MM * s)
+
+  # Retainer (33) snaps onto lower neck [s_ret_bot, s_ret_top]; U-fork (29) straddles upper neck.
+  ret_flange_h = max(RETAINER_FLANGE_MIN_H_MM, RETAINER_FLANGE_H_1TO1_MM * s)
+  s_ret_bot = VALVE_RETAINER_BOT_S_1TO1_MM * s
+  s_ret_top = s_ret_bot + ret_flange_h
+
+  fork_t_z = max(1.6, 3.2 * s)
+  slot_half_y = r_neck + r_run + 0.05
+  cap_clear_y = r_cap + r_run + 0.25
+  ledge_bevel_z = 1.15 * max(0.3, cap_clear_y - slot_half_y)
+
+  s_fork_mid = s_ret_top + max(1.4, 2.8 * s) + (HALF_FACTOR * fork_t_z)
+  s_cap_bot = s_fork_mid + (HALF_FACTOR * fork_t_z) + max(0.85, 1.7 * s) + (0.45 * ledge_bevel_z)
+  flare_h = 1.18 * (r_cap - r_neck)
+  s_cap_cyl = s_cap_bot + flare_h
+  stem_len = s_cap_cyl + max(1.0, 2.0 * s)
+
+  fx0 = (VALVE_IN_X_1TO1_MM * s) + (sin_t * s_fork_mid)
+  fz0 = (VALVE_SEAT_Z_1TO1_MM * s) + (cos_t * s_fork_mid)
+
+  # Retainer outer radius clears cam tower inner wall (45*s) while overlapping serpentine leaf spring.
+  ret_cx0 = (VALVE_IN_X_1TO1_MM * s) + (sin_t * s_ret_bot)
+  ret_cz0 = (VALVE_SEAT_Z_1TO1_MM * s) + (cos_t * s_ret_bot)
+  max_r_ret = (((ROCKER_TOWER_BAY_HALF_X_1TO1_MM * s) - 0.6) - ret_cx0) / cos_t
+  r_ret_out = min(max_r_ret, max(r_stem + 2.0, 9.6 * s))
+
+  # Flat-printed serpentine leaf spring (32) standing vertically outboard inside tower bay,
+  # foot-anchored into cylinder_head top deck (Z = 52*s) and pushing up beneath retainer (33).
+  spr_thick_x = max(SPRING_THICK_X_MIN_MM, min(SPRING_THICK_X_MAX_MM, SPRING_THICK_X_1TO1_MM * s))
+  x_spr_max = (ROCKER_TOWER_BAY_HALF_X_1TO1_MM * s) - SPRING_WALL_CLEAR_MM
+  x_spr_mid = x_spr_max - (HALF_FACTOR * spr_thick_x)
+  z_deck = HEAD_TOP_DECK_Z_1TO1_MM * s
+  z_ret_over_spr_0 = ret_cz0 - ((x_spr_max - ret_cx0) * math.tan(math.radians(VALVE_TILT_DEG))) - 0.25
+  spring_installed_h = max(SPRING_MIN_ACTIVE_HEIGHT_MM, z_ret_over_spr_0 - z_deck)
+
+  spr_w_y = 2.0 * ((ROCKER_TOWER_BAY_HALF_Y_1TO1_MM * s) - SPRING_BAY_Y_CLEAR_MM)
+  leaf_t = max(SPRING_LEAF_T_MIN_MM, SPRING_LEAF_T_1TO1_MM * s)
+  foot_w = min(spr_w_y, max(4.0, SPRING_FOOT_RATIO * spr_w_y))
+  foot_d = max(SPRING_FOOT_DEPTH_MIN_MM, SPRING_FOOT_DEPTH_1TO1_MM * s)
 
   return {
       "s": s,
       "r_run": r_run,
       "r_slip": r_slip,
       "r_stem": r_stem,
+      "r_neck": r_neck,
+      "r_cap": r_cap,
       "margin": margin,
       "seat_h": seat_h,
       "stem_len": stem_len,
       "ret_flange_h": ret_flange_h,
-      "ret_step_h": ret_step_h,
-      "s_ret_top": s_ret_top,
-      "s_flange_bot": s_flange_bot,
       "s_ret_bot": s_ret_bot,
-      "r_neck": r_neck,
-      "r_spring_in": r_spring_in,
-      "r_spring_out": r_spring_out,
-      "s_spring_bot": s_spring_bot,
+      "s_ret_top": s_ret_top,
+      "s_fork_mid": s_fork_mid,
+      "s_cap_bot": s_cap_bot,
+      "s_cap_cyl": s_cap_cyl,
+      "fork_t_z": fork_t_z,
+      "fx0": fx0,
+      "fz0": fz0,
+      "r_ret_out": r_ret_out,
+      "spr_thick_x": spr_thick_x,
+      "x_spr_mid": x_spr_mid,
+      "z_deck": z_deck,
+      "spr_w_y": spr_w_y,
+      "leaf_t": leaf_t,
+      "foot_w": foot_w,
+      "foot_d": foot_d,
       "spring_installed_h": spring_installed_h,
   }
 
@@ -739,15 +916,16 @@ def _cached_poppet_valve_local(
     seat_h: float,
     stem_len: float,
     r_neck: float,
+    r_cap: float,
     groove_bot: float,
-    groove_top: float,
+    cap_bot: float,
+    cap_cyl: float,
 ) -> Part:
-  """Cached unposed poppet valve revolved along +Z with <=40-deg neck groove flare."""
+  """Cached unposed poppet valve revolved along +Z with <=40-deg top pull-up button cap."""
   head_d = (VALVE_HEAD_IN_1TO1_MM if is_intake else VALVE_HEAD_EX_1TO1_MM) * s
   r_head = HALF_FACTOR * head_d
   r_seat_top = r_head - seat_h
   neck_blend = VALVE_NECK_BLEND_1TO1_MM * s
-  flare_top = min(stem_len - 0.15, groove_top + (1.25 * (r_stem - r_neck)))
 
   pts = [
       (0.0, 0.0),
@@ -757,9 +935,9 @@ def _cached_poppet_valve_local(
       (r_stem, margin + seat_h + neck_blend),
       (r_stem, groove_bot),
       (r_neck, groove_bot),
-      (r_neck, groove_top),
-      (r_stem, flare_top),
-      (r_stem, stem_len),
+      (r_neck, cap_bot),
+      (r_cap, cap_cyl),
+      (r_cap, stem_len),
       (0.0, stem_len),
   ]
   with BuildPart() as valve_bp:
@@ -783,13 +961,79 @@ def _build_poppet_valve(
       r_stem=specs["r_stem"],
       margin=specs["margin"],
       seat_h=specs["seat_h"],
-      stem_len=specs["stem_len"],
+      stem_len=round(specs["stem_len"], 4),
       r_neck=specs["r_neck"],
-      groove_bot=specs["s_flange_bot"] - VALVE_GROOVE_AXIAL_CLEAR_MM,
-      groove_top=specs["s_ret_top"] + VALVE_GROOVE_AXIAL_CLEAR_MM,
+      r_cap=specs["r_cap"],
+      groove_bot=round(specs["s_ret_bot"] - VALVE_GROOVE_AXIAL_CLEAR_MM, 4),
+      cap_bot=round(specs["s_cap_bot"], 4),
+      cap_cyl=round(specs["s_cap_cyl"], 4),
   )
   placed = _place_on_valve_axis(valve_local, is_intake=is_intake, s=s, s_offset_mm=-lift_mm)
   return _ensure_single_part(placed, label)
+
+
+@functools.lru_cache(maxsize=32)
+def _cached_serpentine_spring(
+    width_y: float,
+    height_z: float,
+    thick_x: float,
+    leaf_t: float,
+    foot_w: float,
+    foot_d: float,
+    n_bars: int = SPRING_SERPENTINE_BARS,
+) -> Part:
+  """Single-sketch flat-printable compliant serpentine leaf spring in YZ extruded along X."""
+  hw = HALF_FACTOR * width_y
+  z0 = HALF_FACTOR * leaf_t
+  z1 = height_z - (0.7 * leaf_t)
+  pitch = (z1 - z0) / n_bars
+  r_turn = HALF_FACTOR * pitch
+  y_turn = max(1.0, hw - r_turn - (HALF_FACTOR * leaf_t))
+  pad_half = min(y_turn, max(1.8, 0.22 * width_y))
+  chamf = min(0.4, 0.2 * foot_d)
+
+  def _uturn_pts(y_c: float, za: float, zb: float, sgn: float) -> list[tuple[float, float]]:
+    zm = HALF_FACTOR * (za + zb)
+    rm = HALF_FACTOR * (zb - za)
+    ro = rm + (HALF_FACTOR * leaf_t)
+    ri = max(0.20, rm - (HALF_FACTOR * leaf_t))
+    pts: list[tuple[float, float]] = []
+    for idx in range(17):
+      ang = math.radians(-90.0 + (180.0 * idx / 16))
+      pts.append((y_c + (sgn * ro * math.cos(ang)), zm + (ro * math.sin(ang))))
+    for idx in range(16, -1, -1):
+      ang = math.radians(-90.0 + (180.0 * idx / 16))
+      pts.append((y_c + (sgn * ri * math.cos(ang)), zm + (ri * math.sin(ang))))
+    return pts
+
+  z_lvls = [z0 + (i * pitch) for i in range(n_bars + 1)]
+  with BuildPart() as spr_bp:
+    with BuildSketch(Plane.YZ):
+      Polygon([
+          (-HALF_FACTOR * foot_w + chamf, -foot_d),
+          (HALF_FACTOR * foot_w - chamf, -foot_d),
+          (HALF_FACTOR * foot_w, -foot_d + chamf),
+          (HALF_FACTOR * foot_w, HALF_FACTOR * leaf_t),
+          (-HALF_FACTOR * foot_w, HALF_FACTOR * leaf_t),
+          (-HALF_FACTOR * foot_w, -foot_d + chamf),
+      ])
+      with Locations((HALF_FACTOR * ((-HALF_FACTOR * foot_w) + y_turn), z_lvls[0])):
+        Rectangle(y_turn + (HALF_FACTOR * foot_w) + 0.04, leaf_t)
+      side = 1.0
+      for idx in range(n_bars):
+        Polygon(_uturn_pts(side * y_turn, z_lvls[idx], z_lvls[idx + 1], side))
+        if idx < n_bars - 1:
+          with Locations((0.0, z_lvls[idx + 1])):
+            Rectangle((2.0 * y_turn) + 0.04, leaf_t)
+        else:
+          ya, yb = side * y_turn, -side * pad_half
+          with Locations((HALF_FACTOR * (ya + yb), z_lvls[idx + 1])):
+            Rectangle(abs(ya - yb) + 0.04, leaf_t)
+          with Locations((0.0, z_lvls[idx + 1] + (0.1 * leaf_t))):
+            Rectangle(2.0 * pad_half, 1.2 * leaf_t)
+        side = -side
+    extrude(amount=HALF_FACTOR * thick_x, both=True)
+  return Part(children=list(spr_bp.part.solids()))
 
 
 def _build_valve_spring(
@@ -798,44 +1042,42 @@ def _build_valve_spring(
     lift_mm: float,
     label: str,
 ) -> Part:
-  """Build a compliant wave spring sized inside cylinder_head pocket and compressed by lift."""
-  spring_h = round(max(SPRING_MIN_ACTIVE_HEIGHT_MM, specs["spring_installed_h"] - lift_mm), 4)
-  r_in = round(specs["r_spring_in"], 4)
-  r_out = round(specs["r_spring_out"], 4)
-  spring_local = _cached_wave_spring(r_out, r_in, spring_h)
-  placed = _place_on_valve_axis(spring_local, is_intake=is_intake, s=specs["s"], s_offset_mm=specs["s_spring_bot"])
+  """Build a flat-printed serpentine leaf valve spring anchored in head deck beneath retainer."""
+  cos_t = math.cos(math.radians(VALVE_TILT_DEG))
+  spring_h = round(max(SPRING_MIN_ACTIVE_HEIGHT_MM, specs["spring_installed_h"] - (lift_mm * cos_t)), 4)
+  spring_local = _cached_serpentine_spring(
+      round(specs["spr_w_y"], 4),
+      spring_h,
+      round(specs["spr_thick_x"], 4),
+      round(specs["leaf_t"], 4),
+      round(specs["foot_w"], 4),
+      round(specs["foot_d"], 4),
+  )
+  if is_intake:
+    placed = spring_local.translate((specs["x_spr_mid"], 0.0, specs["z_deck"]))
+  else:
+    placed = spring_local.rotate(Axis.Z, ROT_180_DEG).translate((-specs["x_spr_mid"], 0.0, specs["z_deck"]))
   return _ensure_single_part(placed, label)
 
 
 @functools.lru_cache(maxsize=8)
 def _cached_spring_retainer_local(
     r_out: float,
-    r_step: float,
-    r_stem: float,
     r_neck: float,
     r_slip: float,
-    step_h: float,
     flange_h: float,
 ) -> Part:
-  """Cached canonical side-snap C-slot retainer collar along local +Z."""
-  r_bore_step = r_stem + r_slip
+  """Cached canonical side-snap C-slot retainer thrust collar along local +Z."""
   r_bore_flange = r_neck + min(0.15, r_slip)
   slot_half_flange = max(0.5, r_neck - RETAINER_PINCH_MM)
   slot_len = r_out + 1.0
 
   with BuildPart() as ret_bp:
-    with Locations((0.0, 0.0, HALF_FACTOR * step_h)):
-      Cylinder(radius=r_step, height=step_h)
-    with Locations((0.0, 0.0, step_h + (HALF_FACTOR * flange_h))):
+    with Locations((0.0, 0.0, HALF_FACTOR * flange_h)):
       Cylinder(radius=r_out, height=flange_h)
-    with Locations((0.0, 0.0, HALF_FACTOR * step_h)):
-      Cylinder(radius=r_bore_step, height=step_h + 0.2, mode=Mode.SUBTRACT)
-    with Locations((0.0, 0.0, step_h + (HALF_FACTOR * flange_h))):
-      Cylinder(radius=r_bore_flange, height=flange_h + 0.2, mode=Mode.SUBTRACT)
-    with Locations((0.0, HALF_FACTOR * slot_len, HALF_FACTOR * step_h)):
-      Box(2.0 * r_bore_step, slot_len, step_h + 0.2, mode=Mode.SUBTRACT)
-    with Locations((0.0, HALF_FACTOR * slot_len, step_h + (HALF_FACTOR * flange_h))):
-      Box(2.0 * slot_half_flange, slot_len, flange_h + 0.2, mode=Mode.SUBTRACT)
+      Cylinder(radius=r_bore_flange, height=flange_h + 0.4, mode=Mode.SUBTRACT)
+    with Locations((0.0, HALF_FACTOR * slot_len, HALF_FACTOR * flange_h)):
+      Box(2.0 * slot_half_flange, slot_len, flange_h + 0.4, mode=Mode.SUBTRACT)
 
   return ret_bp.part
 
@@ -914,34 +1156,17 @@ def _build_all_posed_components(
   cam_core = _build_camshaft_core(cfg, cam_angle_deg=cam_angle_deg)
   cam_lobes = _build_cam_lobes(cfg, cam_angle_deg=cam_angle_deg)
 
-  # 3. Rocker shafts & rocker arms.
-  r_shaft_local, r_shaft_y0 = _cached_rocker_shaft_local(s, r_slip)
-  rocker_shaft_in = _ensure_single_part(
-      r_shaft_local.translate((ROCKER_PIVOT_X_1TO1_MM * s, r_shaft_y0, ROCKER_PIVOT_Z_1TO1_MM * s)),
-      "kit_rocker_shaft_intake",
-  )
-  rocker_shaft_ex = _ensure_single_part(
-      r_shaft_local.translate((-ROCKER_PIVOT_X_1TO1_MM * s, r_shaft_y0, ROCKER_PIVOT_Z_1TO1_MM * s)),
-      "kit_rocker_shaft_exhaust",
-  )
-  base_arm = _build_base_rocker_arm_intake(cfg)
-  rocker_in = _pose_rocker_arm(base_arm, s, True, lift_in_1to1, "kit_rocker_arm_intake")
-  rocker_ex = _pose_rocker_arm(base_arm, s, False, lift_ex_1to1, "kit_rocker_arm_exhaust")
-
-  # 4. Valves, compliant wave springs, and side-snap retainers.
+  # 3. Valves, flat-printed serpentine leaf springs, and side-snap retainers.
   specs = _valve_and_spring_specs(cfg)
   valve_in = _build_poppet_valve(specs, True, lift_in_mm, "kit_valve_intake")
   valve_ex = _build_poppet_valve(specs, False, lift_ex_mm, "kit_valve_exhaust")
   spring_in = _build_valve_spring(specs, True, lift_in_mm, "kit_valve_spring_intake")
   spring_ex = _build_valve_spring(specs, False, lift_ex_mm, "kit_valve_spring_exhaust")
   ret_local = _cached_spring_retainer_local(
-      specs["r_spring_out"],
-      specs["r_spring_in"] - 0.15,
-      specs["r_stem"],
+      round(specs["r_ret_out"], 4),
       specs["r_neck"],
       specs["r_slip"],
-      specs["ret_step_h"],
-      specs["ret_flange_h"],
+      round(specs["ret_flange_h"], 4),
   )
   retainer_in = _ensure_single_part(
       _place_on_valve_axis(ret_local, True, s, specs["s_ret_bot"] - lift_in_mm),
@@ -951,6 +1176,20 @@ def _build_all_posed_components(
       _place_on_valve_axis(ret_local, False, s, specs["s_ret_bot"] - lift_ex_mm),
       "kit_spring_retainer_exhaust",
   )
+
+  # 4. Rocker shafts & full-bay-hub forked rocker arms.
+  r_shaft_local, r_shaft_y0 = _cached_rocker_shaft_local(s, r_slip)
+  rocker_shaft_in = _ensure_single_part(
+      r_shaft_local.translate((ROCKER_PIVOT_X_1TO1_MM * s, r_shaft_y0, ROCKER_PIVOT_Z_1TO1_MM * s)),
+      "kit_rocker_shaft_intake",
+  )
+  rocker_shaft_ex = _ensure_single_part(
+      r_shaft_local.translate((-ROCKER_PIVOT_X_1TO1_MM * s, r_shaft_y0, ROCKER_PIVOT_Z_1TO1_MM * s)),
+      "kit_rocker_shaft_exhaust",
+  )
+  base_arm = _build_base_rocker_arm_intake(cfg, specs)
+  rocker_in = _pose_rocker_arm(base_arm, specs, True, lift_in_mm, "kit_rocker_arm_intake")
+  rocker_ex = _pose_rocker_arm(base_arm, specs, False, lift_ex_mm, "kit_rocker_arm_exhaust")
 
   parts: Dict[str, KitPart] = {
       "kit_timing_gear_crank_14t": KitPart(
@@ -1028,16 +1267,16 @@ def _build_all_posed_components(
           part=rocker_in,
           quantity=1,
           category="valvetrain",
-          preferred_rotation_xyz_deg=None,
-          notes="Intake rocker arm with thickened printable pivot boss.",
+          preferred_rotation_xyz_deg=(ROT_180_DEG, 0.0, 0.0),
+          notes="Intake full-bay-hub rocker arm with positive-capture valve U-fork.",
       ),
       "kit_rocker_arm_exhaust": KitPart(
           name="kit_rocker_arm_exhaust",
           part=rocker_ex,
           quantity=1,
           category="valvetrain",
-          preferred_rotation_xyz_deg=None,
-          notes="Exhaust rocker arm with thickened printable pivot boss.",
+          preferred_rotation_xyz_deg=(ROT_180_DEG, 0.0, 0.0),
+          notes="Exhaust full-bay-hub rocker arm with positive-capture valve U-fork.",
       ),
       "kit_valve_intake": KitPart(
           name="kit_valve_intake",
@@ -1045,7 +1284,7 @@ def _build_all_posed_components(
           quantity=1,
           category="valvetrain",
           preferred_rotation_xyz_deg=(0.0, -VALVE_TILT_DEG, 0.0),
-          notes="Intake poppet valve with clamped stem/margin and retainer neck groove.",
+          notes="Intake poppet valve with retainer/fork neck groove and top pull-up drive button.",
       ),
       "kit_valve_exhaust": KitPart(
           name="kit_valve_exhaust",
@@ -1053,23 +1292,23 @@ def _build_all_posed_components(
           quantity=1,
           category="valvetrain",
           preferred_rotation_xyz_deg=(0.0, VALVE_TILT_DEG, 0.0),
-          notes="Exhaust poppet valve with clamped stem/margin and retainer neck groove.",
+          notes="Exhaust poppet valve with retainer/fork neck groove and top pull-up drive button.",
       ),
       "kit_valve_spring_intake": KitPart(
           name="kit_valve_spring_intake",
           part=spring_in,
           quantity=1,
           category="valvetrain",
-          preferred_rotation_xyz_deg=(0.0, -VALVE_TILT_DEG, 0.0),
-          notes="Compliant wave flexure intake valve spring.",
+          preferred_rotation_xyz_deg=(0.0, ROT_90_DEG, 0.0),
+          notes="Flat-printed compliant serpentine leaf intake valve return spring.",
       ),
       "kit_valve_spring_exhaust": KitPart(
           name="kit_valve_spring_exhaust",
           part=spring_ex,
           quantity=1,
           category="valvetrain",
-          preferred_rotation_xyz_deg=(0.0, VALVE_TILT_DEG, 0.0),
-          notes="Compliant wave flexure exhaust valve spring.",
+          preferred_rotation_xyz_deg=(0.0, ROT_90_DEG, 0.0),
+          notes="Flat-printed compliant serpentine leaf exhaust valve return spring.",
       ),
       "kit_spring_retainer_intake": KitPart(
           name="kit_spring_retainer_intake",
@@ -1137,7 +1376,7 @@ def build_kit_valvetrain_parts(
           "kit_rocker_arm_intake",
           "kit_rocker_arm",
           quantity=2,
-          notes="SOHC rocker arm with thickened printable pivot boss (print 2x).",
+          notes="Full-bay-hub SOHC rocker arm with positive-capture valve U-fork (print 2x).",
       ),
       "kit_valve_intake": all_parts["kit_valve_intake"],
       "kit_valve_exhaust": all_parts["kit_valve_exhaust"],
@@ -1145,7 +1384,7 @@ def build_kit_valvetrain_parts(
           "kit_valve_spring_intake",
           "kit_valve_spring",
           quantity=2,
-          notes="Compliant wave flexure valve spring (print 2x).",
+          notes="Flat-printed compliant serpentine leaf valve return spring (print 2x).",
       ),
       "kit_spring_retainer": _retag(
           "kit_spring_retainer_intake",

@@ -140,17 +140,19 @@ def test_scale_clamped_valves_springs_retainers_and_rocker_bosses(scale: float) 
   assert (v_in_bb.max.Y - v_in_bb.min.Y) == pytest.approx(30.0 * scale, abs=0.05)
   assert (v_ex_bb.max.Y - v_ex_bb.min.Y) == pytest.approx(26.0 * scale, abs=0.05)
 
-  # Wave spring must fit inside head pocket (OD <= 21*s) and clear stem (ID >= stem_d + 2*r_run + 1.6).
+  # Flat-printed serpentine leaf spring spans tower Y-bay and anchors into head top deck.
   spr_bb = parts["kit_valve_spring"].part.bounding_box()
-  spr_od = spr_bb.max.Y - spr_bb.min.Y
-  stem_d = max(3.5, 5.0 * scale)
-  assert spr_od <= (21.0 * scale) + 0.05
-  assert spr_od >= stem_d + (2.0 * r_run) + 1.6 + (2.0 * min_wall) - 0.1
+  spr_y = spr_bb.max.Y - spr_bb.min.Y
+  spr_x = spr_bb.max.X - spr_bb.min.X
+  assert spr_y == pytest.approx(2.0 * ((17.5 * scale) - 0.65), abs=0.1)
+  assert spr_x == pytest.approx(max(2.0, min(5.0, 5.0 * scale)), abs=0.1)
+  assert spr_bb.min.Z < 52.0 * scale  # anchor foot seats into head deck slot
 
-  # Retainer flange OD matches spring and thickness >= max(1.4, 2.0*s).
+  # Retainer thrust collar clears cam tower inner wall (45*s) and overhangs serpentine spring.
   ret_bb = parts["kit_spring_retainer"].part.bounding_box()
   ret_od = ret_bb.max.Y - ret_bb.min.Y
-  assert ret_od == pytest.approx(spr_od, abs=0.25)
+  assert ret_od >= max(3.5, 5.0 * scale) + 3.5
+  assert ret_bb.max.X < 45.0 * scale - 0.2
 
   # Rocker shaft OD = max(2.6, 6.4*s), idler pin shoulder > shaft OD = max(4.0, 10.0*s).
   rshaft_bb = parts["kit_rocker_shaft"].part.bounding_box()
@@ -161,9 +163,10 @@ def test_scale_clamped_valves_springs_retainers_and_rocker_bosses(scale: float) 
   pin_x = pin_bb.max.X - pin_bb.min.X
   assert pin_x > max(4.0, 10.0 * scale) + 0.8
 
-  # Rocker arm boss around shaft bore must clear shaft cleanly.
+  # Full-bay rocker arm pivot hub locks axially across tower bay (~35*s - 2*r_run).
   arm_bb = parts["kit_rocker_arm"].part.bounding_box()
   assert arm_bb.max.Z - (100.0 * scale) >= (0.5 * max(2.6, 6.4 * scale)) + r_run + min_wall - 0.1
+  assert (arm_bb.max.Y - arm_bb.min.Y) == pytest.approx(2.0 * ((17.5 * scale) - r_run), abs=0.1)
 
 
 def test_gear_fine_angle_mesh_zero_overlap() -> None:
@@ -227,8 +230,10 @@ def test_all_valvetrain_parts_stl_watertight_and_volume_printable(tmp_path: Path
       "kit_timing_idler_pin",
       "kit_camshaft_core",
       "kit_rocker_shaft",
+      "kit_rocker_arm",
       "kit_valve_intake",
       "kit_valve_exhaust",
+      "kit_valve_spring",
       "kit_spring_retainer",
   }
 

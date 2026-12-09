@@ -16,6 +16,7 @@ from openengine.printing.kit_housings import (
     IDLER_MODULE_STEPS,
     TIMING_CD_MM,
     TIMING_MODULE_DIVISOR,
+    _idler_z_mm,
     build_kit_housings_assembly_parts,
     build_kit_housings_parts,
 )
@@ -143,9 +144,10 @@ def test_zero_housing_collisions_across_scales_and_cutaways(scale: float, cutawa
 
 
 def test_cutaway_viewing_windows_open_and_preserve_structure() -> None:
-  """Verify cutaway=True removes window material while preserving structural bridges & snaps."""
+  """Verify default cutaway viewing windows open sightlines while preserving bridges, sockets & snaps."""
   cfg_solid = PrintKitConfig(scale=0.5, cutaway=False)
   cfg_cut = PrintKitConfig(scale=0.5, cutaway=True)
+  assert PrintKitConfig(scale=0.5).cutaway is True
   solid_parts = build_kit_housings_parts(cfg_solid)
   cut_parts = build_kit_housings_parts(cfg_cut)
   s = 0.5
@@ -155,26 +157,41 @@ def test_cutaway_viewing_windows_open_and_preserve_structure() -> None:
       "kit_crankcase_right",
       "kit_cylinder_block",
       "kit_cylinder_head",
+      "kit_cam_tower",
+      "kit_cam_cover",
       "kit_right_timing_cover",
+      "kit_fan_shroud",
   ):
     assert cut_parts[key].part.volume < solid_parts[key].part.volume, f"{key} unchanged in cutaway"
 
   # Unmodified parts remain identical in volume
-  for key in ("kit_sump_pan", "kit_cam_tower", "kit_cam_cover", "kit_fan_shroud", "kit_intake_carb_unit"):
+  for key in ("kit_sump_pan", "kit_intake_carb_unit"):
     assert cut_parts[key].part.volume == pytest.approx(solid_parts[key].part.volume, rel=1e-5)
 
   # Center spark plug bridge (X in [-10*s, +10*s]) in head remains solid around cutaway Z=[10*s, 44*s]
   bridge_probe = Box(8.0 * s, 10.0 * s, 10.0 * s).translate((0.0, -45.0 * s, 38.0 * s))
   assert overlap_volume_mm3(cut_parts["kit_cylinder_head"].part, bridge_probe) > 10.0
 
-  # Twin -Y head valve windows are open at X = +-27*s, Y = -45*s, Z = 27*s
-  for sx in (-27.0 * s, 27.0 * s):
-    win_probe = Box(10.0 * s, 10.0 * s, 10.0 * s).translate((sx, -45.0 * s, 27.0 * s))
-    assert overlap_volume_mm3(cut_parts["kit_cylinder_head"].part, win_probe) == 0.0
+  # Twin -Y head valve windows break cleanly all the way into intake/exhaust ports (Y = -62*s..-10*s)
+  for sx in (-28.0 * s, 28.0 * s):
+    ray_probe = Box(4.0 * s, 50.0 * s, 4.0 * s).translate((sx, -36.0 * s, 24.0 * s))
+    assert overlap_volume_mm3(cut_parts["kit_cylinder_head"].part, ray_probe) == 0.0
 
-  # Timing cover viewing slot is open at (0, 67*s, -20*s) while PTO boss at Z=-159*s stays intact
-  slot_probe = Box(20.0 * s, 6.0 * s, 20.0 * s).translate((0.0, 67.0 * s, -20.0 * s))
-  assert overlap_volume_mm3(cut_parts["kit_right_timing_cover"].part, slot_probe) == 0.0
+  # Timing cover twin side viewing windows are open while center 3-socket idler spine (X=0) stays solid!
+  for sx in (-23.0 * s, 23.0 * s):
+    slot_probe = Box(12.0 * s, 8.0 * s, 20.0 * s).translate((sx, 67.0 * s, -20.0 * s))
+    assert overlap_volume_mm3(cut_parts["kit_right_timing_cover"].part, slot_probe) == 0.0
+  spine_probe = Box(12.0 * s, 3.0 * s, 12.0 * s).translate((0.0, 66.0 * s, _idler_z_mm(1, s)))
+  assert overlap_volume_mm3(cut_parts["kit_right_timing_cover"].part, spine_probe) > 15.0
+
+  # Cam cover overhead skylight is open over valvetrain bay
+  sky_probe = Box(20.0 * s, 12.0 * s, 12.0 * s).translate((0.0, 0.0, 125.0 * s))
+  assert overlap_volume_mm3(cut_parts["kit_cam_cover"].part, sky_probe) == 0.0
+
+  # Cam tower +-X side viewing windows open onto serpentine valve springs
+  for sx in (-51.5 * s, 51.5 * s):
+    tw_probe = Box(10.0 * s, 10.0 * s, 10.0 * s).translate((sx, 0.0, 74.0 * s))
+    assert overlap_volume_mm3(cut_parts["kit_cam_tower"].part, tw_probe) == 0.0
 
 
 def test_fin_clamping_and_pla_filament_compatibility() -> None:
